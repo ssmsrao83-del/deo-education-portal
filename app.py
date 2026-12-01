@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from ssc_review import render_ssc_review_page
 
 st.set_page_config(
     page_title="WG DEO Education Portal", page_icon="🎓", layout="wide"
@@ -20,7 +19,6 @@ EXCEL_FILE_PATH = "UPTO DATE UDISE ROLL.xlsx"
 CADRE_FILE_PATH = "TEACHERS DATA.xlsx"
 MBU_FILE_PATH = "MBU SCHOOL WISE PENDING.xlsx"
 TIS_FILE_PATH = "TIS DATA.xlsx"
-SSC_FILE_PATH = "SSC_2026_RESULT.xlsx"
 
 MANAGEMENT_MAPPING = {
     10: "10 - State Govt.",
