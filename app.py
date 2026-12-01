@@ -705,11 +705,12 @@ df_cadre = load_cadre_data()
 df_mbu = load_mbu_data()
 df_tis = load_tis_data()
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🏫 School 360° & UDISE Reports",
     "👨‍🏫 Teachers Directory & Retirement",
     "📊 Cadre Strength & Vacancy",
-    "📄 CSE MIS Reports"
+    "📄 CSE MIS Reports",
+    "📊 SSC 2026 -RESULT ANALYSIS"
 ])
 
 # =========================================================
