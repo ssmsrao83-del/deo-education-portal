@@ -707,9 +707,9 @@ df_tis = load_tis_data()
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "🏫 School 360° & UDISE Reports",
-    "🧑‍🏫 Teachers Directory & Retirement",
+    "👨‍🏫 Teachers Directory & Retirement",
     "📊 Cadre Strength & Vacancy",
-    "📄 CSE MIS Reports",
+    "📄 CSE MIS Reports"
 ])
 
 # =========================================================
@@ -3233,3 +3233,5 @@ with tab3:
 with tab4:
     from cse_mis import render_cse_mis_tab
     render_cse_mis_tab()
+with tab5:
+    render_ssc_review_page(default_excel_path="SSC_2026_RESULT.xlsx")
