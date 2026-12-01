@@ -622,6 +622,61 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
             m_grp = m_grp.rename(columns={"DIVISION": "Division", "MANDAL": "Mandal", "Roll_10": "10th Roll (26-27)"})
             st.dataframe(m_grp.sort_values("Pass %", ascending=True), use_container_width=True, hide_index=True)
 
+        st.markdown("---")
+        st.markdown("**Mandal-wise Subject-wise Abstract (Pass % across all 6 Subjects)**")
+
+        m_subj = filt.groupby(["DIVISION", "MANDAL"], as_index=False).agg(
+            Schools=("SCHOOL_NAME", "count"),
+            Appeared=("OVR_APP", "sum"),
+            Passed=("OVR_PASS", "sum"),
+            TEL_APP=("TEL_APP", "sum"), TEL_PASS=("TEL_PASS", "sum"),
+            HIN_APP=("HIN_APP", "sum"), HIN_PASS=("HIN_PASS", "sum"),
+            ENG_APP=("ENG_APP", "sum"), ENG_PASS=("ENG_PASS", "sum"),
+            MAT_APP=("MAT_APP", "sum"), MAT_PASS=("MAT_PASS", "sum"),
+            SCI_APP=("SCI_APP", "sum"), SCI_PASS=("SCI_PASS", "sum"),
+            SOC_APP=("SOC_APP", "sum"), SOC_PASS=("SOC_PASS", "sum"),
+        )
+
+        m_subj["Overall %"] = m_subj.apply(lambda x: round((x["Passed"] / x["Appeared"] * 100), 2) if x["Appeared"] > 0 else 0.0, axis=1)
+        for s_lbl, pref in [("Telugu %", "TEL"), ("Hindi %", "HIN"), ("English %", "ENG"), ("Maths %", "MAT"), ("Science %", "SCI"), ("Social %", "SOC")]:
+            m_subj[s_lbl] = m_subj.apply(
+                lambda x: round((x[f"{pref}_PASS"] / x[f"{pref}_APP"] * 100), 2) if x[f"{pref}_APP"] > 0 else 0.0, axis=1
+            )
+
+        def mandal_weakest(row):
+            s_scores = {
+                "Telugu": row["Telugu %"],
+                "Hindi": row["Hindi %"],
+                "English": row["English %"],
+                "Maths": row["Maths %"],
+                "Science": row["Science %"],
+                "Social": row["Social %"],
+            }
+            w_sub = min(s_scores, key=s_scores.get)
+            return f"{w_sub} ({s_scores[w_sub]}%)"
+
+        m_subj["Weakest Subject"] = m_subj.apply(mandal_weakest, axis=1)
+
+        m_subj_disp = m_subj[[
+            "DIVISION", "MANDAL", "Schools", "Appeared", "Overall %",
+            "Telugu %", "Hindi %", "English %", "Maths %", "Science %", "Social %", "Weakest Subject"
+        ]].sort_values("Overall %", ascending=True).rename(columns={
+            "DIVISION": "Division",
+            "MANDAL": "Mandal"
+        })
+
+        st.dataframe(m_subj_disp, use_container_width=True, hide_index=True)
+
+        m_subj_buf = io.BytesIO()
+        with pd.ExcelWriter(m_subj_buf, engine="openpyxl") as writer:
+            m_subj_disp.to_excel(writer, index=False, sheet_name="Mandal_Subject_Abstract")
+        st.download_button(
+            label="📥 Download Mandal-wise Subject Abstract (Excel)",
+            data=m_subj_buf.getvalue(),
+            file_name=f"WG_DEO_Mandal_Subject_Abstract_{sel_div}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
     with st_tab4:
         st.markdown("**Schools with Zero Effective Core Staff or Vacant Gr-II HM (after WA & AI)**")
         gap_df = filt[filt["STAFF_ALERT"] != "All Core Covered"][
