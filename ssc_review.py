@@ -6,7 +6,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
-# Exact 70-column internal mapping matching your updated Excel sheet
+# Exact 70-column internal mapping matching SSC_2026_RESULT.xlsx
 COLS_70 = [
     "SL_NO", "SSC_CODE", "UDISE_CODE", "DIVISION", "MANDAL", "SCHOOL_NAME", "MGT",
     "ROLL_6_9", "ROLL_10",
@@ -27,7 +27,7 @@ COLS_70 = [
 
 
 def load_and_process_ssc_data(file_source) -> pd.DataFrame:
-    raw = pd.read_excel(file_source, header=None, skiprows=2)
+    raw = pd.read_excel(file_source, sheet_name="SSC REVIEW MASTER", header=None, skiprows=3)
     raw = raw.iloc[:, :70].copy()
     raw.columns = COLS_70[: raw.shape[1]]
 
@@ -35,7 +35,9 @@ def load_and_process_ssc_data(file_source) -> pd.DataFrame:
     raw = raw[raw["SCHOOL_NAME"].notna()].copy()
     raw = raw[~raw["SCHOOL_NAME"].astype(str).str.upper().str.contains("TOTAL|DISTRICT")].copy()
 
-    # Clean text columns
+    # Clean text & UDISE code columns
+    raw["UDISE_CODE"] = raw["UDISE_CODE"].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
+    raw["SSC_CODE"] = raw["SSC_CODE"].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
     for col in ["DIVISION", "MANDAL", "SCHOOL_NAME", "MGT"]:
         raw[col] = raw[col].astype(str).str.strip()
 
@@ -139,15 +141,16 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
         bottom=Side(style="thin", color="CBD5E1"),
     )
 
-    ws.merge_cells("A1:W1")
+    ws.merge_cells("A1:X1")
     ws["A1"] = "DISTRICT EDUCATIONAL OFFICE, WEST GODAVARI — SSC-2026 REVIEW & SSC-2027 HM ACTION REPORT"
     ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
     ws["A1"].fill = navy
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = 26
 
+    # Order: DIVISION -> MANDAL -> UDISE CODE -> SCHOOL NAME
     headers = [
-        "SL NO", "SSC CODE", "DIVISION", "MANDAL", "SCHOOL NAME", "MGT",
+        "SL NO", "SSC CODE", "DIVISION", "MANDAL", "UDISE CODE", "SCHOOL NAME", "MGT",
         "6th-9th ROLL", "10th ROLL (SSC-27)", "APPEARED", "PASS", "FAIL", "SSC-26 PASS %",
         "TEL %", "HIN %", "ENG %", "MAT %", "SCI %", "SOC %",
         "LOWEST SUBJECT", "RISK TIER", "SSC-27 TARGET %", "POSTS (SANC / REG / EFF)", "STAFFING ALERT"
@@ -171,7 +174,7 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
     for idx, (_, r) in enumerate(df.iterrows(), start=3):
         posts_str = f"{int(r['SANC_TOT'])} / {int(r['REG_TOT'])} / {int(r['EFF_TOT'])}"
         row_data = [
-            idx - 2, r["SSC_CODE"], r["DIVISION"], r["MANDAL"], r["SCHOOL_NAME"], r["MGT"],
+            idx - 2, r["SSC_CODE"], r["DIVISION"], r["MANDAL"], r["UDISE_CODE"], r["SCHOOL_NAME"], r["MGT"],
             int(r["ROLL_6_9"]), int(r["ROLL_10"]), int(r["OVR_APP"]), int(r["OVR_PASS"]), int(r["OVR_FAIL"]),
             r["OVR_PCT_CALC"] / 100.0,
             r["TEL_PCT_CALC"] / 100.0, r["HIN_PCT_CALC"] / 100.0, r["ENG_PCT_CALC"] / 100.0,
@@ -182,11 +185,11 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
         for c_idx, val in enumerate(row_data, start=1):
             c = ws.cell(row=idx, column=c_idx, value=val)
             c.border = border
-            c.font = Font(name="Calibri", size=10, bold=(c_idx in [12, 20]))
-            c.alignment = Alignment(horizontal="left" if c_idx in [5, 23] else "center", vertical="center")
-            if c_idx in [12, 13, 14, 15, 16, 17, 18, 21]:
+            c.font = Font(name="Calibri", size=10, bold=(c_idx in [13, 21]))
+            c.alignment = Alignment(horizontal="left" if c_idx in [6, 24] else "center", vertical="center")
+            if c_idx in [13, 14, 15, 16, 17, 18, 19, 22]:
                 c.number_format = "0.0%"
-            if c_idx == 20:
+            if c_idx == 21:
                 c.fill = tier_fills.get(r["RISK_TIER"], PatternFill())
 
     # Sheet 2: Mandal Summary
@@ -223,7 +226,7 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
     # Sheet 3: HM Action Plan Tracker (Editable Proforma)
     ws3 = wb.create_sheet("HM_Action_Tracker")
     t_headers = [
-        "SL NO", "MANDAL", "SCHOOL NAME", "SSC-26 PASS %", "SSC-27 TARGET %",
+        "SL NO", "DIVISION", "MANDAL", "UDISE CODE", "SCHOOL NAME", "SSC-26 PASS %", "SSC-27 TARGET %",
         "PRESENT 10th ROLL", "A-GRADE TARGET", "B-GRADE TARGET", "C-GRADE (BORDERLINE)", "D-GRADE (SLOW LEARNERS)",
         "SPECIAL CLASSES (AM/PM)", "HM SIGNATURE & REMARKS"
     ]
@@ -235,20 +238,24 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
 
     for idx, (_, r) in enumerate(df.iterrows(), start=2):
         vals = [
-            idx - 1, r["MANDAL"], r["SCHOOL_NAME"], r["OVR_PCT_CALC"] / 100.0, r["TARGET_2027_PCT"] / 100.0,
+            idx - 1, r["DIVISION"], r["MANDAL"], r["UDISE_CODE"], r["SCHOOL_NAME"],
+            r["OVR_PCT_CALC"] / 100.0, r["TARGET_2027_PCT"] / 100.0,
             int(r["ROLL_10"]), "", "", "", "", "Yes / No", ""
         ]
         for c_idx, val in enumerate(vals, start=1):
             c = ws3.cell(row=idx, column=c_idx, value=val)
             c.border = border
-            c.alignment = Alignment(horizontal="left" if c_idx in [3, 12] else "center", vertical="center")
-            if c_idx in [4, 5]:
+            c.alignment = Alignment(horizontal="left" if c_idx in [5, 14] else "center", vertical="center")
+            if c_idx in [6, 7]:
                 c.number_format = "0.0%"
 
     for sheet in [ws, ws2, ws3]:
         for col in sheet.columns:
             col_let = get_column_letter(col[0].column)
-            sheet.column_dimensions[col_let].width = 34 if (sheet in [ws, ws3] and col[0].column in [3, 5]) else 15
+            if (sheet == ws and col[0].column == 6) or (sheet == ws3 and col[0].column == 5):
+                sheet.column_dimensions[col_let].width = 36
+            else:
+                sheet.column_dimensions[col_let].width = 16
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -261,7 +268,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
 
     for _, r in df.iterrows():
         pdf.add_page()
-        # Header Banner
         pdf.set_fill_color(27, 54, 93)
         pdf.set_text_color(255, 255, 255)
         pdf.set_font("Helvetica", "B", 13)
@@ -270,7 +276,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
         pdf.cell(190, 7, "SSC-2026 PERFORMANCE REVIEW & SSC-2027 HM ACTION PROFORMA", border=0, ln=1, align="C", fill=True)
         pdf.ln(3)
 
-        # School Metadata Box
         pdf.set_text_color(15, 23, 42)
         pdf.set_fill_color(241, 245, 249)
         pdf.set_font("Helvetica", "B", 10)
@@ -284,7 +289,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
         pdf.cell(64, 6, f"  Present 10th Roll (SSC-27): {int(r['ROLL_10'])}", border=1, ln=1)
         pdf.ln(3)
 
-        # Section 1: Overall Result & Target Summary
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_fill_color(44, 82, 130)
         pdf.set_text_color(255, 255, 255)
@@ -307,7 +311,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
             pdf.cell(w, 7, v, border=1, align="C")
         pdf.ln(10)
 
-        # Section 2: Subject-wise Result vs Working Staff
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_fill_color(44, 82, 130)
         pdf.set_text_color(255, 255, 255)
@@ -350,7 +353,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
         )
         pdf.ln(3)
 
-        # Section 3: SSC-2027 Student Grade Categorization (To be filled by HM)
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_fill_color(44, 82, 130)
         pdf.set_text_color(255, 255, 255)
@@ -369,7 +371,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
             pdf.cell(w, 8, v, border=1, align="C")
         pdf.ln(11)
 
-        # Section 4: DEO / Review Officer Specific Directives & Signatures
         pdf.set_font("Helvetica", "B", 10)
         pdf.set_fill_color(44, 82, 130)
         pdf.set_text_color(255, 255, 255)
@@ -382,7 +383,6 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
         pdf.cell(190, 22, "", border="LRB", ln=1)
         pdf.ln(12)
 
-        # Signatures
         pdf.set_font("Helvetica", "B", 9)
         pdf.cell(95, 6, "Signature of the Headmaster with Stamp", border=0, align="L")
         pdf.cell(95, 6, "Signature of the DEO / DyEO / Reviewing Officer", border=0, align="R", ln=1)
@@ -453,7 +453,6 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
         use_container_width=True,
     )
 
-    # Allow selecting single school or full filtered batch for PDF
     school_opts = ["All Filtered Schools (Batch PDF)"] + sorted(filt["SCHOOL_NAME"].unique().tolist())
     sel_school_pdf = st.selectbox("Select School for A4 HM Review Card PDF:", school_opts, key="ssc_pdf_school")
     pdf_df = filt if sel_school_pdf == "All Filtered Schools (Batch PDF)" else filt[filt["SCHOOL_NAME"] == sel_school_pdf]
@@ -467,7 +466,7 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
         use_container_width=True,
     )
 
-    # Sub-tabs for clean organization matching portal layout
+    # Sub-tabs with clean readable headings & exact column order: DIVISION -> MANDAL -> UDISE CODE -> SCHOOL NAME
     st_tab1, st_tab2, st_tab3 = st.tabs([
         "🏫 School-wise Review & Diagnostics",
         "📊 Mandal & Subject-wise Abstract",
@@ -475,12 +474,33 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
     ])
 
     with st_tab1:
-        display_cols = [
-            "MANDAL", "SCHOOL_NAME", "MGT", "ROLL_10", "OVR_APP", "OVR_PASS", "OVR_FAIL",
-            "OVR_PCT_CALC", "LOWEST_SUBJ", "LOWEST_SUBJ_PCT", "RISK_TIER", "TARGET_2027_PCT",
+        t1_cols = [
+            "DIVISION", "MANDAL", "UDISE_CODE", "SCHOOL_NAME", "MGT", "ROLL_10",
+            "OVR_APP", "OVR_PASS", "OVR_FAIL", "OVR_PCT_CALC",
+            "LOWEST_SUBJ", "LOWEST_SUBJ_PCT", "RISK_TIER", "TARGET_2027_PCT",
             "SANC_TOT", "REG_TOT", "EFF_TOT", "STAFF_ALERT"
         ]
-        st.dataframe(filt[display_cols].sort_values("OVR_PCT_CALC", ascending=True), use_container_width=True, hide_index=True)
+        t1_display = filt[t1_cols].sort_values("OVR_PCT_CALC", ascending=True).rename(columns={
+            "DIVISION": "Division",
+            "MANDAL": "Mandal",
+            "UDISE_CODE": "UDISE Code",
+            "SCHOOL_NAME": "School Name",
+            "MGT": "Mgt",
+            "ROLL_10": "10th Roll (26-27)",
+            "OVR_APP": "Appeared",
+            "OVR_PASS": "Passed",
+            "OVR_FAIL": "Failed",
+            "OVR_PCT_CALC": "Pass %",
+            "LOWEST_SUBJ": "Lowest Subject",
+            "LOWEST_SUBJ_PCT": "Lowest Subj %",
+            "RISK_TIER": "Risk Tier",
+            "TARGET_2027_PCT": "SSC-27 Target %",
+            "SANC_TOT": "Sanctioned",
+            "REG_TOT": "Regular",
+            "EFF_TOT": "Working (WA+AI)",
+            "STAFF_ALERT": "Vacant Posts"
+        })
+        st.dataframe(t1_display, use_container_width=True, hide_index=True)
 
     with st_tab2:
         col_left, col_right = st.columns(2)
@@ -497,7 +517,7 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
 
         with col_right:
             st.markdown("**Mandal-wise Ranking (Lowest to Highest Pass %)**")
-            m_grp = filt.groupby("MANDAL", as_index=False).agg(
+            m_grp = filt.groupby(["DIVISION", "MANDAL"], as_index=False).agg(
                 Schools=("SCHOOL_NAME", "count"),
                 Appeared=("OVR_APP", "sum"),
                 Passed=("OVR_PASS", "sum"),
@@ -505,11 +525,24 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
                 Roll_10=("ROLL_10", "sum"),
             )
             m_grp["Pass %"] = m_grp.apply(lambda x: round((x["Passed"] / x["Appeared"] * 100), 2) if x["Appeared"] > 0 else 0.0, axis=1)
+            m_grp = m_grp.rename(columns={"DIVISION": "Division", "MANDAL": "Mandal", "Roll_10": "10th Roll (26-27)"})
             st.dataframe(m_grp.sort_values("Pass %", ascending=True), use_container_width=True, hide_index=True)
 
     with st_tab3:
         st.markdown("**Schools with Zero Effective Core Staff or Vacant Gr-II HM (after WA & AI)**")
         gap_df = filt[filt["STAFF_ALERT"] != "All Core Covered"][
-            ["MANDAL", "SCHOOL_NAME", "MGT", "OVR_PCT_CALC", "LOWEST_SUBJ", "SANC_TOT", "REG_TOT", "EFF_TOT", "STAFF_ALERT"]
-        ]
-        st.dataframe(gap_df.sort_values("OVR_PCT_CALC", ascending=True), use_container_width=True, hide_index=True)
+            ["DIVISION", "MANDAL", "UDISE_CODE", "SCHOOL_NAME", "MGT", "OVR_PCT_CALC", "LOWEST_SUBJ", "SANC_TOT", "REG_TOT", "EFF_TOT", "STAFF_ALERT"]
+        ].sort_values("OVR_PCT_CALC", ascending=True).rename(columns={
+            "DIVISION": "Division",
+            "MANDAL": "Mandal",
+            "UDISE_CODE": "UDISE Code",
+            "SCHOOL_NAME": "School Name",
+            "MGT": "Mgt",
+            "OVR_PCT_CALC": "Pass %",
+            "LOWEST_SUBJ": "Lowest Subject",
+            "SANC_TOT": "Sanctioned",
+            "REG_TOT": "Regular",
+            "EFF_TOT": "Working (WA+AI)",
+            "STAFF_ALERT": "Vacant Posts"
+        })
+        st.dataframe(gap_df, use_container_width=True, hide_index=True)
