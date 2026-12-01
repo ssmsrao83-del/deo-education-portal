@@ -46,6 +46,11 @@ def load_and_process_ssc_data(file_source) -> pd.DataFrame:
     for col in num_cols:
         raw[col] = pd.to_numeric(raw[col], errors="coerce").fillna(0)
 
+    # Combined Science Posts (PS + BS) for clean subject-wise staffing comparison
+    raw["SANC_SCI"] = raw["SANC_PS"] + raw["SANC_BS"]
+    raw["REG_SCI"] = raw["REG_PS"] + raw["REG_BS"]
+    raw["EFF_SCI"] = raw["EFF_PS"] + raw["EFF_BS"]
+
     # Recalculate clean Pass % (0 to 100 scale)
     raw["OVR_PCT_CALC"] = raw.apply(
         lambda r: round((r["OVR_PASS"] / r["OVR_APP"] * 100), 2) if r["OVR_APP"] > 0 else 0.0, axis=1
@@ -148,7 +153,6 @@ def generate_excel_report(df: pd.DataFrame) -> bytes:
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = 26
 
-    # Order: DIVISION -> MANDAL -> UDISE CODE -> SCHOOL NAME
     headers = [
         "SL NO", "SSC CODE", "DIVISION", "MANDAL", "UDISE CODE", "SCHOOL NAME", "MGT",
         "6th-9th ROLL", "10th ROLL (SSC-27)", "APPEARED", "PASS", "FAIL", "SSC-26 PASS %",
@@ -329,7 +333,7 @@ def generate_school_review_pdf(df: pd.DataFrame) -> bytes:
             ("Hindi", "HIN", int(r["SANC_HIN"]), int(r["REG_HIN"]), int(r["EFF_HIN"])),
             ("English", "ENG", int(r["SANC_ENG"]), int(r["REG_ENG"]), int(r["EFF_ENG"])),
             ("Mathematics", "MAT", int(r["SANC_MAT"]), int(r["REG_MAT"]), int(r["EFF_MAT"])),
-            ("Science (PS+BS)", "SCI", int(r["SANC_PS"] + r["SANC_BS"]), int(r["REG_PS"] + r["REG_BS"]), int(r["EFF_PS"] + r["EFF_BS"])),
+            ("Science (PS+BS)", "SCI", int(r["SANC_SCI"]), int(r["REG_SCI"]), int(r["EFF_SCI"])),
             ("Social Studies", "SOC", int(r["SANC_SOC"]), int(r["REG_SOC"]), int(r["EFF_SOC"])),
         ]
 
@@ -466,9 +470,10 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
         use_container_width=True,
     )
 
-    # Sub-tabs with clean readable headings & exact column order: DIVISION -> MANDAL -> UDISE CODE -> SCHOOL NAME
-    st_tab1, st_tab2, st_tab3 = st.tabs([
+    # 4 Sub-Tabs including Subject-wise Analysis (School-wise)
+    st_tab1, st_tab2, st_tab3, st_tab4 = st.tabs([
         "🏫 School-wise Review & Diagnostics",
+        "📚 Subject-wise Analysis (School-wise)",
         "📊 Mandal & Subject-wise Abstract",
         "👩‍🏫 Staffing Gap vs Result Audit"
     ])
@@ -503,6 +508,95 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
         st.dataframe(t1_display, use_container_width=True, hide_index=True)
 
     with st_tab2:
+        st.markdown("**School-wise Subject Performance & Teacher Availability Audit**")
+        subj_choice = st.selectbox(
+            "Select Subject for Detailed School-wise Audit:",
+            ["All Subjects (Comparison)", "Telugu", "Hindi", "English", "Maths", "Science", "Social"],
+            key="ssc_subj_detail_choice"
+        )
+
+        if subj_choice == "All Subjects (Comparison)":
+            all_subj_cols = [
+                "DIVISION", "MANDAL", "UDISE_CODE", "SCHOOL_NAME", "MGT", "OVR_APP", "OVR_PCT_CALC",
+                "TEL_PCT_CALC", "EFF_TEL",
+                "HIN_PCT_CALC", "EFF_HIN",
+                "ENG_PCT_CALC", "EFF_ENG",
+                "MAT_PCT_CALC", "EFF_MAT",
+                "SCI_PCT_CALC", "EFF_SCI",
+                "SOC_PCT_CALC", "EFF_SOC",
+                "LOWEST_SUBJ"
+            ]
+            subj_all_disp = filt[all_subj_cols].sort_values("OVR_PCT_CALC", ascending=True).rename(columns={
+                "DIVISION": "Division",
+                "MANDAL": "Mandal",
+                "UDISE_CODE": "UDISE Code",
+                "SCHOOL_NAME": "School Name",
+                "MGT": "Mgt",
+                "OVR_APP": "Appeared",
+                "OVR_PCT_CALC": "Overall %",
+                "TEL_PCT_CALC": "Telugu %",
+                "EFF_TEL": "Tel SA",
+                "HIN_PCT_CALC": "Hindi %",
+                "EFF_HIN": "Hin SA",
+                "ENG_PCT_CALC": "English %",
+                "EFF_ENG": "Eng SA",
+                "MAT_PCT_CALC": "Maths %",
+                "EFF_MAT": "Mat SA",
+                "SCI_PCT_CALC": "Science %",
+                "EFF_SCI": "Sci SA (PS+BS)",
+                "SOC_PCT_CALC": "Social %",
+                "EFF_SOC": "Soc SA",
+                "LOWEST_SUBJ": "Weakest Subject"
+            })
+            st.dataframe(subj_all_disp, use_container_width=True, hide_index=True)
+        else:
+            pref_map = {
+                "Telugu": "TEL",
+                "Hindi": "HIN",
+                "English": "ENG",
+                "Maths": "MAT",
+                "Science": "SCI",
+                "Social": "SOC"
+            }
+            p = pref_map[subj_choice]
+            s_df = filt.copy()
+            s_df["SUBJ_DIFF"] = (s_df[f"{p}_PCT_CALC"] - s_df["OVR_PCT_CALC"]).round(2)
+            s_cols = [
+                "DIVISION", "MANDAL", "UDISE_CODE", "SCHOOL_NAME", "MGT",
+                f"{p}_APP", f"{p}_PASS", f"{p}_FAIL", f"{p}_PCT_CALC",
+                "OVR_PCT_CALC", "SUBJ_DIFF",
+                f"SANC_{p}", f"REG_{p}", f"EFF_{p}"
+            ]
+            s_disp = s_df[s_cols].sort_values(f"{p}_PCT_CALC", ascending=True).rename(columns={
+                "DIVISION": "Division",
+                "MANDAL": "Mandal",
+                "UDISE_CODE": "UDISE Code",
+                "SCHOOL_NAME": "School Name",
+                "MGT": "Mgt",
+                f"{p}_APP": f"{subj_choice} Appeared",
+                f"{p}_PASS": f"{subj_choice} Passed",
+                f"{p}_FAIL": f"{subj_choice} Failed",
+                f"{p}_PCT_CALC": f"{subj_choice} Pass %",
+                "OVR_PCT_CALC": "Overall Pass %",
+                "SUBJ_DIFF": "Gap vs Overall %",
+                f"SANC_{p}": f"Sanctioned {subj_choice} SA",
+                f"REG_{p}": f"Regular {subj_choice} SA",
+                f"EFF_{p}": f"Working {subj_choice} SA (WA+AI)"
+            })
+            st.dataframe(s_disp, use_container_width=True, hide_index=True)
+
+            # One-click Excel download for selected subject audit
+            subj_buf = io.BytesIO()
+            with pd.ExcelWriter(subj_buf, engine="openpyxl") as writer:
+                s_disp.to_excel(writer, index=False, sheet_name=f"{subj_choice}_School_Review")
+            st.download_button(
+                label=f"📥 Download {subj_choice} School-wise Review Excel",
+                data=subj_buf.getvalue(),
+                file_name=f"WG_DEO_{subj_choice}_School_Analysis_{sel_mandal}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+
+    with st_tab3:
         col_left, col_right = st.columns(2)
         with col_left:
             st.markdown("**Subject-wise Performance (Filtered Selection)**")
@@ -528,7 +622,7 @@ def render_ssc_review_page(default_excel_path: str = "SSC_2026_RESULT.xlsx"):
             m_grp = m_grp.rename(columns={"DIVISION": "Division", "MANDAL": "Mandal", "Roll_10": "10th Roll (26-27)"})
             st.dataframe(m_grp.sort_values("Pass %", ascending=True), use_container_width=True, hide_index=True)
 
-    with st_tab3:
+    with st_tab4:
         st.markdown("**Schools with Zero Effective Core Staff or Vacant Gr-II HM (after WA & AI)**")
         gap_df = filt[filt["STAFF_ALERT"] != "All Core Covered"][
             ["DIVISION", "MANDAL", "UDISE_CODE", "SCHOOL_NAME", "MGT", "OVR_PCT_CALC", "LOWEST_SUBJ", "SANC_TOT", "REG_TOT", "EFF_TOT", "STAFF_ALERT"]
