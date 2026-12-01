@@ -3234,5 +3234,8 @@ with tab3:
 with tab4:
     from cse_mis import render_cse_mis_tab
     render_cse_mis_tab()
+    
 with tab5:
-    render_ssc_review_page(default_excel_path="SSC_2026_RESULT.xlsx")
+        from ssc_review import render_ssc_review_page
+        render_ssc_review_page(default_excel_path="SSC_2026_RESULT.xlsx")
+    
