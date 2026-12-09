@@ -705,12 +705,13 @@ df_cadre = load_cadre_data()
 df_mbu = load_mbu_data()
 df_tis = load_tis_data()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "🏫 School 360° & UDISE Reports",
-    "👨‍🏫 Teachers Directory & Retirement",
+    "👩‍🏫 Teachers Directory & Retirement",
     "📊 Cadre Strength & Vacancy",
     "📄 CSE MIS Reports",
-    "📊 SSC 2026 -RESULT ANALYSIS"
+    "📊 SSC 2026 -RESULT ANALYSIS",
+    "📄 School Review Cards"
 ])
 
 # =========================================================
@@ -3239,3 +3240,9 @@ with tab5:
         from ssc_review import render_ssc_review_page
         render_ssc_review_page(default_excel_path="SSC_2026_RESULT.xlsx")
     
+# ==============================================================================
+# ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
+# ==============================================================================
+with tab6:
+    from school_review_cards import render_school_review_cards_tab
+    render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx")
