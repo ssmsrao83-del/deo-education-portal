@@ -218,12 +218,7 @@ class SchoolLandscapePDF(FPDF):
         r69 = int(row.get("ROLL_6_9", 0))
         r10 = int(row.get("ROLL_10", 0))
         rtot = int(row.get("ROLL_TOT", 0))
-        meta_line = (
-            f"Division: {row.get('DIVISION', '-')}   |   Mandal: {row['MANDAL']}   |   "
-            f"Management: {row.get('MGT', '-')}   |   "
-            f"Present Roll -> 6th-9th: {r69}  |  "
-            f"10th Roll: {r10}  |  Total Roll: {rtot}"
-        )
+        meta_line = f"Division: {row.get('DIVISION', '-')}   |   Mandal: {row['MANDAL']}   |   Management: {row.get('MGT', '-')}   |   Present Roll -> 6th-9th: {r69}  |  10th Roll: {r10}  |  Total Roll: {rtot}"
         self.cell(275, 5, meta_line, ln=1)
 
     def draw_footer(self, row):
@@ -260,11 +255,7 @@ class SchoolLandscapePDF(FPDF):
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(20, 20, 20)
         self.set_xy(11, 49)
-        self.cell(
-            132,
-            7,
-            f"Appeared: {ssc_app}    |    Passed: {ssc_pass}    |    Failed: {ssc_fail}    |    Fail %: {ssc_fail_pct:.2f}%",
-        )
+        self.cell(132, 7, f"Appeared: {ssc_app}    |    Passed: {ssc_pass}    |    Failed: {ssc_fail}    |    Fail %: {ssc_fail_pct:.2f}%")
 
         self.set_fill_color(255, 244, 235)
         self.set_draw_color(200, 95, 30)
@@ -276,11 +267,7 @@ class SchoolLandscapePDF(FPDF):
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(20, 20, 20)
         self.set_xy(154, 49)
-        self.cell(
-            132,
-            7,
-            f"Appeared: {sa1_app}   |   Pass: {sa1_pass} ({sa1_pass_pct:.1f}%)   |   Fail: {sa1_fail} (Fail %: {sa1_fail_pct:.2f}%)",
-        )
+        self.cell(132, 7, f"Appeared: {sa1_app}   |   Pass: {sa1_pass} ({sa1_pass_pct:.1f}%)   |   Fail: {sa1_fail} (Fail %: {sa1_fail_pct:.2f}%)")
 
         self.set_font("Helvetica", "B", 9.5)
         self.set_text_color(20, 45, 85)
@@ -306,18 +293,7 @@ class SchoolLandscapePDF(FPDF):
         self.set_fill_color(18, 42, 80)
         self.cell(widths[9], 6.5, "", border="LTR", align="C", fill=True)
 
-        sub_headers = [
-            "SUBJECT",
-            "App",
-            "Pass",
-            "Fail",
-            "Pass%",
-            "App",
-            "Pass",
-            "Fail",
-            "Fail%",
-            "DIAGNOSTIC STATUS & PRIORITY",
-        ]
+        sub_headers = ["SUBJECT", "App", "Pass", "Fail", "Pass%", "App", "Pass", "Fail", "Fail%", "DIAGNOSTIC STATUS & PRIORITY"]
         self.set_xy(8, 75.5)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 8)
@@ -333,15 +309,7 @@ class SchoolLandscapePDF(FPDF):
                 brd = 1
             self.cell(w, 6.5, h, border=brd, align="C", fill=True)
 
-        subjects = [
-            ("S1", "1st Language (Telugu)"),
-            ("S2", "2nd Language (Hindi)"),
-            ("S3", "English"),
-            ("S4", "Mathematics"),
-            ("S5", "General Science"),
-            ("S6", "Social Studies"),
-            ("S7", "Sanskrit / Composite"),
-        ]
+        subjects = [("S1", "1st Language (Telugu)"), ("S2", "2nd Language (Hindi)"), ("S3", "English"), ("S4", "Mathematics"), ("S5", "General Science"), ("S6", "Social Studies"), ("S7", "Sanskrit / Composite")]
 
         focus_subs = []
         y_curr = 82
@@ -382,16 +350,7 @@ class SchoolLandscapePDF(FPDF):
             self.cell(widths[0], 9.2, f"  {sname}", border=1, align="L", fill=True)
 
             self.set_font("Helvetica", "", 8.5)
-            vals = [
-                f"{s_app}",
-                f"{s_pass}",
-                f"{s_fail}",
-                f"{s_ppct:.1f}%",
-                f"{a_app}",
-                f"{a_pass}",
-                f"{a_fail}",
-                f"{a_fpct:.1f}%",
-            ]
+            vals = [f"{s_app}", f"{s_pass}", f"{s_fail}", f"{s_ppct:.1f}%", f"{a_app}", f"{a_pass}", f"{a_fail}", f"{a_fpct:.1f}%"]
             for w, v in zip(widths[1:9], vals):
                 self.cell(w, 9.2, v, border=1, align="C", fill=True)
 
@@ -474,17 +433,256 @@ class SchoolLandscapePDF(FPDF):
             self.cell(63, 5, sub_c, align="C")
             x_card += 71.3
 
-      b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
-        b_headers = [
-            "Total",
-            "Grade A",
-            "Grade B",
-            "Grade C",
-            "D-1 (1 Fail)",
-            "D-2 (2 Fail)",
-            "D-3 (3 Fail)",
-            "D-4 (4+ Fail)",
-            "D-5 (35-44%)",
-            "Blooming Total",
-            "Blooming %",
-        ]
+        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
+        b_headers = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1 Fail)", "D-2 (2 Fail)", "D-3 (3 Fail)", "D-4 (4+ Fail)", "D-5 (35-44%)", "Blooming Total", "Blooming %"]
+        self.set_xy(8, 75)
+        self.set_fill_color(30, 55, 95)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 7.8)
+        for w, h in zip(b_widths, b_headers):
+            self.cell(w, 8, h, border=1, align="C", fill=True)
+
+        self.set_xy(8, 83)
+        self.set_font("Helvetica", "B", 10)
+        b_vals = [f"{tot_s}", f"{gr_a}", f"{gr_b}", f"{gr_c}", f"{d1}", f"{d2}", f"{d3}", f"{d4}", f"{d5}", f"{bl_cnt}", f"{bl_pct:.2f}%"]
+        for idx_b, (w, v) in enumerate(zip(b_widths, b_vals)):
+            if idx_b >= 4:
+                self.set_fill_color(255, 242, 242)
+                self.set_text_color(170, 20, 20)
+            else:
+                self.set_fill_color(248, 251, 255)
+                self.set_text_color(20, 30, 50)
+            self.cell(w, 10, v, border=1, align="C", fill=True)
+
+        if tot_s > 0:
+            bar_x = 8
+            bar_w = 281
+            w_sh = (sh_cnt / tot_s) * bar_w
+            w_ri = (ri_cnt / tot_s) * bar_w
+            w_bl = bar_w - w_sh - w_ri
+
+            if w_sh > 0:
+                self.set_fill_color(34, 150, 80)
+                self.rect(bar_x, 97, w_sh, 7, "F")
+            if w_ri > 0:
+                self.set_fill_color(235, 165, 20)
+                self.rect(bar_x + w_sh, 97, w_ri, 7, "F")
+            if w_bl > 0:
+                self.set_fill_color(210, 45, 45)
+                self.rect(bar_x + w_sh + w_ri, 97, w_bl, 7, "F")
+
+            self.set_xy(8, 104.5)
+            self.set_font("Helvetica", "B", 7.8)
+            self.set_text_color(40, 45, 55)
+            self.cell(281, 5, f"DISTRIBUTION BAR:   Green = Shining ({sh_pct:.1f}%)   |   Amber = Rising ({ri_pct:.1f}%)   |   Red = Blooming Stars ({bl_pct:.1f}%)", align="C")
+
+        self.set_fill_color(250, 252, 255)
+        self.set_draw_color(150, 170, 200)
+        self.rect(8, 112, 175, 81, "FD")
+
+        self.set_xy(11, 114)
+        self.set_font("Helvetica", "B", 9.5)
+        self.set_text_color(20, 45, 85)
+        self.cell(169, 6, "SCHOOL-SPECIFIC ACTION PLAN & COMPLIANCE CHECKLIST", ln=1)
+
+        self.set_xy(11, 121)
+        self.set_font("Helvetica", "", 8.3)
+        self.set_text_color(25, 30, 40)
+        action_text = (
+            f"- Immediate Conversion Target: Ensure 100% pass of all {bl_cnt} Blooming Stars (D-1: {d1}, D-2: {d2}, D-3: {d3}, D-4: {d4}, D-5: {d5}).\n"
+            f"- Mentor Teacher Mapping: Map every D-1 to D-4 student in LEAP App to the teacher of their failed subject.\n"
+            f"- Daily 8:00 AM - 5:00 PM Schedule: Track attendance daily in Remedial (8-9 AM), Session-4 (2:40-4 PM), & Slip Test (4-5 PM).\n"
+            f"- Same-Day Parent Follow-up: Call parents on the same day if any Blooming Star is absent for Remedial or Slip Test.\n"
+            f"- Level-1 Question Bank Mastery: Ensure every Blooming Star completes 100% of BSEAP Level-1 questions in all subjects.\n"
+            f"- Girl Student Safety: Ensure safe return transport arrangements after 5:00 PM & on notified working holidays."
+        )
+        self.multi_cell(169, 5.2, action_text)
+
+        self.set_fill_color(255, 253, 245)
+        self.set_draw_color(170, 145, 90)
+        self.rect(187, 112, 102, 81, "FD")
+
+        self.set_xy(190, 114)
+        self.set_font("Helvetica", "B", 9.5)
+        self.set_text_color(120, 80, 10)
+        self.cell(96, 6, "REVIEW & VERIFICATION SIGN-OFF", ln=1)
+
+        self.set_xy(190, 122)
+        self.set_font("Helvetica", "", 8.3)
+        self.set_text_color(30, 30, 30)
+        checklist = (
+            "[  ] SA-1 Marks Entry & Re-categorisation Done\n"
+            "[  ] All Blooming Stars Mapped to Mentors in LEAP\n"
+            "[  ] BSEAP Level-1 Study Material Distributed\n"
+            "[  ] Daily Slip Test Entry Within 24 Hrs Active\n"
+            "[  ] Parent Orientation Meeting Conducted\n\n"
+            "Inspecting Officer / HM Remarks:\n"
+            "_________________________________________\n"
+            "_________________________________________\n\n"
+            "Signature of HM               MEO / DyEO / DEO"
+        )
+        self.multi_cell(96, 5.3, checklist)
+
+        self.draw_footer(row)
+
+
+def build_merged_school_data(stars_df, sa1_df, ssc_df):
+    merged = pd.merge(stars_df, sa1_df, on="UDISE", how="outer", suffixes=("", "_SA1"))
+    merged = pd.merge(merged, ssc_df, on="UDISE", how="outer", suffixes=("", "_SSC"))
+
+    for col in ["SCHOOL_NAME", "MANDAL", "DIVISION", "MGT", "SSC_CODE"]:
+        c_sa1 = f"{col}_SA1"
+        c_ssc = f"{col}_SSC"
+        if col not in merged.columns:
+            merged[col] = ""
+        if c_sa1 in merged.columns:
+            merged[col] = merged[col].replace("", pd.NA).fillna(merged[c_sa1])
+        if c_ssc in merged.columns:
+            merged[col] = merged[col].replace("", pd.NA).fillna(merged[c_ssc])
+        merged[col] = merged[col].fillna("-").astype(str).str.strip()
+
+    for col in ["ROLL_6_9", "ROLL_10", "ROLL_TOT"]:
+        c_ssc = f"{col}_SSC"
+        if col not in merged.columns:
+            merged[col] = 0
+        if c_ssc in merged.columns:
+            merged[col] = merged[col].fillna(0)
+            merged.loc[merged[col] == 0, col] = merged.loc[merged[col] == 0, c_ssc]
+        merged[col] = pd.to_numeric(merged[col], errors="coerce").fillna(0).round(0).astype(int)
+
+    for c in merged.columns:
+        if c not in ["UDISE", "SCHOOL_NAME", "MANDAL", "DIVISION", "MGT", "SSC_CODE", "DISTRICT"]:
+            merged[c] = pd.to_numeric(merged[c], errors="coerce").fillna(0)
+            if not c.endswith("_PCT"):
+                merged[c] = merged[c].round(0).astype(int)
+
+    merged = merged[merged["SCHOOL_NAME"] != "-"].sort_values(["DIVISION", "MANDAL", "SCHOOL_NAME"]).reset_index(drop=True)
+    return merged
+
+
+def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
+    st.subheader("School-Wise 2-Page A4 Landscape Review Report Cards")
+
+    uploaded_wb = st.file_uploader(
+        "Optional: Upload updated REVIEW REPORT (.xlsx) to override repo file",
+        type=["xlsx", "xls"],
+        key="up_review_report_wb",
+    )
+
+    excel_source = None
+    if uploaded_wb is not None:
+        excel_source = uploaded_wb
+        st.info("Using newly uploaded Excel workbook.")
+    elif os.path.exists(default_excel_path):
+        excel_source = default_excel_path
+        st.caption(f"Loaded directly from repository: **{default_excel_path}**")
+    else:
+        st.warning(f"Repository lo '{default_excel_path}' kanipinchaledu. Kindha file upload cheyandi.")
+        return
+
+    try:
+        xl = pd.ExcelFile(excel_source)
+        sheets = xl.sheet_names
+
+        def _find_sheet(targets, fallback_idx):
+            for t in targets:
+                for s in sheets:
+                    if s.strip().upper() == t:
+                        return s
+            for t in targets:
+                for s in sheets:
+                    if t in s.strip().upper():
+                        return s
+            return sheets[min(fallback_idx, len(sheets) - 1)]
+
+        s1_default = _find_sheet(["STARS"], 0)
+        s2_default = _find_sheet(["SA1 ANALYSIS", "SA-1 ANALYSIS", "SA1"], 1)
+        s3_default = _find_sheet(["SSC 26 REVIEW VALUE", "SSC 26 REVIEW", "SSC 2026"], 2)
+
+        with st.expander("Verify / Change Sheet Mapping", expanded=False):
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                s1_name = st.selectbox("1. STARS Sheet", sheets, index=sheets.index(s1_default))
+            with c2:
+                s2_name = st.selectbox("2. SA1 ANALYSIS Sheet", sheets, index=sheets.index(s2_default))
+            with c3:
+                s3_name = st.selectbox("3. SSC 26 REVIEW VALUE Sheet", sheets, index=sheets.index(s3_default))
+
+        stars_raw = pd.read_excel(xl, sheet_name=s1_name)
+        sa1_raw = pd.read_excel(xl, sheet_name=s2_name, header=None)
+        ssc_raw = pd.read_excel(xl, sheet_name=s3_name, header=None)
+
+        stars_df = _read_stars_sheet(stars_raw)
+        sa1_df = _read_multiheader_sheet(sa1_raw, mode="SA1")
+        ssc_df = _read_multiheader_sheet(ssc_raw, mode="SSC")
+        merged_df = build_merged_school_data(stars_df, sa1_df, ssc_df)
+
+        st.success(f"Loaded {len(merged_df)} Schools from '{s1_name}', '{s2_name}', & '{s3_name}'.")
+
+        f1, f2 = st.columns(2)
+        with f1:
+            divisions = ["ALL DIVISIONS"] + sorted([d for d in merged_df["DIVISION"].unique().tolist() if d and d != "-"])
+            sel_div = st.selectbox("Filter by Division:", divisions)
+        div_df = merged_df if sel_div == "ALL DIVISIONS" else merged_df[merged_df["DIVISION"] == sel_div].copy()
+
+        with f2:
+            mandals = ["ALL MANDALS"] + sorted([m for m in div_df["MANDAL"].unique().tolist() if m and m != "-"])
+            sel_mandal = st.selectbox("Filter by Mandal:", mandals)
+        view_df = div_df if sel_mandal == "ALL MANDALS" else div_df[div_df["MANDAL"] == sel_mandal].copy()
+
+        st.dataframe(
+            view_df[["UDISE", "DIVISION", "MANDAL", "SCHOOL_NAME", "ROLL_10", "SSC_OV_PCT", "SA1_OV_PCT", "STARS_TOTAL", "SHINING_CNT", "RISING_CNT", "BLOOMING_CNT", "BLOOMING_PCT"]],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        col_a, col_b = st.columns(2)
+
+        with col_a:
+            st.markdown("#### 1. Single School Report Card (2-Page A4 Landscape)")
+            school_labels = [f"{r['UDISE']} - {r['SCHOOL_NAME']} ({r['MANDAL']})" for _, r in view_df.iterrows()]
+            sel_sch = st.selectbox("Select School:", school_labels)
+            if sel_sch:
+                sel_udise = sel_sch.split(" - ")[0].strip()
+                sch_row = view_df[view_df["UDISE"] == sel_udise].iloc[0]
+                pdf = SchoolLandscapePDF()
+                pdf.add_school_report(sch_row)
+                pdf_bytes = bytes(pdf.output())
+                safe_name = "".join(ch if ch.isalnum() or ch in (" ", "_") else "_" for ch in sch_row["SCHOOL_NAME"]).strip().replace(" ", "_")
+                st.download_button(
+                    label=f"Download {sch_row['SCHOOL_NAME'][:28]} PDF (2 Pages)",
+                    data=pdf_bytes,
+                    file_name=f"{sch_row['UDISE']}_{safe_name}_Review_Card.pdf",
+                    mime="application/pdf",
+                )
+
+        with col_b:
+            st.markdown("#### 2. Bulk Generate for All Filtered Schools")
+            if st.button(f"Generate Bulk PDFs ({len(view_df)} Schools)"):
+                master_pdf = SchoolLandscapePDF()
+                zip_buf = io.BytesIO()
+                with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for _, r in view_df.iterrows():
+                        master_pdf.add_school_report(r)
+                        single_pdf = SchoolLandscapePDF()
+                        single_pdf.add_school_report(r)
+                        s_name = "".join(ch if ch.isalnum() or ch in (" ", "_") else "_" for ch in r["SCHOOL_NAME"]).strip().replace(" ", "_")
+                        m_name = "".join(ch if ch.isalnum() or ch in (" ", "_") else "_" for ch in r["MANDAL"]).strip().replace(" ", "_")
+                        zf.writestr(f"{m_name}/{r['UDISE']}_{s_name}.pdf", bytes(single_pdf.output()))
+
+                tag = sel_mandal if sel_mandal != "ALL MANDALS" else sel_div
+                st.download_button(
+                    label=f"Download Master Duplex PDF ({len(view_df)*2} Pages)",
+                    data=bytes(master_pdf.output()),
+                    file_name=f"Master_School_Review_Cards_{tag.replace(' ', '_')}.pdf",
+                    mime="application/pdf",
+                )
+                st.download_button(
+                    label="Download Mandal-wise Individual PDFs (ZIP)",
+                    data=zip_buf.getvalue(),
+                    file_name=f"Individual_School_Cards_{tag.replace(' ', '_')}.zip",
+                    mime="application/zip",
+                )
+
+    except Exception as e:
+        st.error(f"Error reading '{default_excel_path}': {e}")
