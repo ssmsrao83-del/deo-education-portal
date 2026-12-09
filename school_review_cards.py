@@ -204,11 +204,6 @@ def _read_multiheader_sheet(raw_df, mode="SA1"):
 
 
 def _read_sa1_marks_sheet(raw_df):
-    """
-    Aggregates 4th sheet (SA 1-MARKS) per school (UDISE):
-    - HM_TOTAL, HM_A, HM_B, HM_C, HM_D1..HM_D5, HM_SHINING, HM_RISING, HM_BLOOMING, HM_BLOOMING_PCT
-    - Subject-wise counts for D-1 (1 fail), D-2 to D-4 (2+ fails), and D-5 (35-44% low pass)
-    """
     sub_codes = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]
     empty_cols = [
         "UDISE", "HM_TOTAL", "HM_A", "HM_B", "HM_C", "HM_D1", "HM_D2", "HM_D3", "HM_D4", "HM_D5",
@@ -471,7 +466,8 @@ class SchoolLandscapePDF(FPDF):
         self.set_fill_color(18, 42, 80)
         self.cell(widths[9], 9, "", border="LTR", align="C", fill=True)
 
-        sub_headers = ["SUBJECT", "App", "Pass", "Fail", "Pass%", "App", "Pass", "Fail", "Fail%", "DIAGNOSTIC STATUS & PRIORITY"]
+        # Both SSC 2026 and SA-1 2027 now show Fail% for direct comparison
+        sub_headers = ["SUBJECT", "App", "Pass", "Fail", "Fail%", "App", "Pass", "Fail", "Fail%", "DIAGNOSTIC STATUS & PRIORITY"]
         self.set_xy(8, 89)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 9)
@@ -503,7 +499,7 @@ class SchoolLandscapePDF(FPDF):
             s_app = int(row.get(f"SSC_{sk}_APP", 0))
             s_pass = int(row.get(f"SSC_{sk}_PASS", 0))
             s_fail = int(row.get(f"SSC_{sk}_FAIL", 0))
-            s_ppct = float(row.get(f"SSC_{sk}_PCT", 0.0))
+            s_fpct = round((s_fail / s_app * 100), 1) if s_app > 0 else 0.0
 
             a_app = int(row.get(f"SA1_{sk}_APP", 0))
             a_pass = int(row.get(f"SA1_{sk}_PASS", 0))
@@ -534,7 +530,7 @@ class SchoolLandscapePDF(FPDF):
             self.cell(widths[0], row_h, f"  {sname}", border=1, align="L", fill=True)
 
             self.set_font("Helvetica", "B", 10)
-            vals = [f"{s_app}", f"{s_pass}", f"{s_fail}", f"{s_ppct:.1f}%", f"{a_app}", f"{a_pass}", f"{a_fail}", f"{a_fpct:.1f}%"]
+            vals = [f"{s_app}", f"{s_pass}", f"{s_fail}", f"{s_fpct:.1f}%", f"{a_app}", f"{a_pass}", f"{a_fail}", f"{a_fpct:.1f}%"]
             for w, v in zip(widths[1:9], vals):
                 self.cell(w, row_h, v, border=1, align="C", fill=True)
 
@@ -549,7 +545,6 @@ class SchoolLandscapePDF(FPDF):
         self.add_page()
         self.draw_header_bar(row, 2)
 
-        # --- SECTION 1: AS PER STATE DATA (Y = 43 to 70) ---
         tot_s = int(row.get("STARS_TOTAL", 0))
         sh_cnt = int(row.get("SHINING_CNT", 0))
         ri_cnt = int(row.get("RISING_CNT", 0))
@@ -576,7 +571,6 @@ class SchoolLandscapePDF(FPDF):
         state_vals = [f"{tot_s}", f"{gr_a}", f"{gr_b}", f"{gr_c}", f"{d1}", f"{d2}", f"{d3}", f"{d4}", f"{d5}", f"{bl_cnt}", f"{bl_pct:.2f}%"]
         self._draw_stars_table(49.5, state_vals, h_hdr=7.5, h_val=9.5)
 
-        # --- SECTION 2: AS PER SA-1 MARKS (HMs SUBMITTED MARKS) (Y = 69 to 96) ---
         hm_tot = int(row.get("HM_TOTAL", 0))
         hm_sh = int(row.get("HM_SHINING", 0))
         hm_ri = int(row.get("HM_RISING", 0))
@@ -606,8 +600,6 @@ class SchoolLandscapePDF(FPDF):
         hm_vals = [f"{hm_tot}", f"{hm_a}", f"{hm_b}", f"{hm_c}", f"{hm_d1}", f"{hm_d2}", f"{hm_d3}", f"{hm_d4}", f"{hm_d5}", f"{hm_bl}", f"{hm_bl_pct:.2f}%"]
         self._draw_stars_table(76, hm_vals, h_hdr=7.5, h_val=9.5)
 
-        # --- SECTION 3: 3 SUBJECT-WISE BREAKDOWN TABLES (Y = 98 to 195) ---
-        # 3 Side-by-Side Tables across 281mm width: each 91mm wide + 4mm gap (8, 103, 198)
         sub_list = [
             ("S1", "1st Language (Telugu)"),
             ("S2", "2nd Language (Hindi)"),
@@ -625,14 +617,12 @@ class SchoolLandscapePDF(FPDF):
         ]
 
         for x_box, t_title, prefix, cnt_label, hdr_rgb, row_tint in tables_spec:
-            # Title Banner (Y = 98, H = 8)
             self.set_xy(x_box, 98)
             self.set_fill_color(*hdr_rgb)
             self.set_text_color(255, 255, 255)
             self.set_font("Helvetica", "B", 8.8)
             self.cell(91, 8, t_title, border=1, align="C", fill=True)
 
-            # Column Headers (Y = 106, H = 7.5)
             self.set_xy(x_box, 106)
             self.set_fill_color(45, 55, 75)
             self.set_text_color(255, 255, 255)
@@ -640,7 +630,6 @@ class SchoolLandscapePDF(FPDF):
             self.cell(63, 7.5, "  Subject", border=1, align="L", fill=True)
             self.cell(28, 7.5, cnt_label, border=1, align="C", fill=True)
 
-            # 7 Subject Rows (Y = 113.5 to 187.0 -> 10.5mm per row)
             y_r = 113.5
             tot_col = 0
             for idx_sub, (sk, sname) in enumerate(sub_list):
@@ -663,7 +652,6 @@ class SchoolLandscapePDF(FPDF):
                 self.cell(28, 10.5, f"{cnt_val}", border=1, align="C", fill=True)
                 y_r += 10.5
 
-            # Total Footer Row (Y = 187.0, H = 9.0)
             self.set_xy(x_box, y_r)
             self.set_fill_color(235, 240, 248)
             self.set_text_color(15, 25, 45)
