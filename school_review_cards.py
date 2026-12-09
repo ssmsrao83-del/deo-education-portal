@@ -101,7 +101,7 @@ def _read_stars_sheet(file_or_df):
         df["BLOOMING_CNT"] = df["BLOOMING_CNT"].apply(lambda x: _num(x, False))
 
     for idx, r in df.iterrows():
-        tot = r["STARS_TOTAL"] if r["STARS_TOTAL"] > 0 else (r["SHINING_CNT"] + r["RISING_CNT"] + r["BLOOMING_CNT"])
+        tot = int(r["STARS_TOTAL"]) if int(r["STARS_TOTAL"]) > 0 else int(r["SHINING_CNT"] + r["RISING_CNT"] + r["BLOOMING_CNT"])
         df.at[idx, "STARS_TOTAL"] = tot
         df.at[idx, "SHINING_PCT"] = round((r["SHINING_CNT"] / tot * 100), 2) if tot > 0 else 0.0
         df.at[idx, "RISING_PCT"] = round((r["RISING_CNT"] / tot * 100), 2) if tot > 0 else 0.0
@@ -218,11 +218,14 @@ class SchoolLandscapePDF(FPDF):
         self.set_font("Helvetica", "", 8.5)
         self.set_text_color(45, 55, 75)
         self.set_xy(11, 30)
+        r69 = int(row.get("ROLL_6_9", 0))
+        r10 = int(row.get("ROLL_10", 0))
+        rtot = int(row.get("ROLL_TOT", 0))
         meta_line = (
             f"Division: {row.get('DIVISION', '-')}   |   Mandal: {row['MANDAL']}   |   "
             f"Management: {row.get('MGT', '-')}   |   "
-            f"Present Roll -> 6th-9th: {row.get('ROLL_6_9', 0)}  |  "
-            f"10th Roll: {row.get('ROLL_10', 0)}  |  Total Roll: {row.get('ROLL_TOT', 0)}"
+            f"Present Roll -> 6th-9th: {r69}  |  "
+            f"10th Roll: {r10}  |  Total Roll: {rtot}"
         )
         self.cell(275, 5, meta_line, ln=1)
 
@@ -240,15 +243,15 @@ class SchoolLandscapePDF(FPDF):
         self.add_page()
         self.draw_header_bar(row, 1)
 
-        ssc_app = row.get("SSC_OV_APP", 0)
-        ssc_pass = row.get("SSC_OV_PASS", 0)
-        ssc_fail = row.get("SSC_OV_FAIL", 0)
-        ssc_pass_pct = row.get("SSC_OV_PCT", 0.0)
+        ssc_app = int(row.get("SSC_OV_APP", 0))
+        ssc_pass = int(row.get("SSC_OV_PASS", 0))
+        ssc_fail = int(row.get("SSC_OV_FAIL", 0))
+        ssc_pass_pct = float(row.get("SSC_OV_PCT", 0.0))
 
-        sa1_app = row.get("SA1_OV_APP", 0)
-        sa1_pass = row.get("SA1_OV_PASS", 0)
-        sa1_fail = row.get("SA1_OV_FAIL", 0)
-        sa1_fail_pct = row.get("SA1_OV_PCT", 0.0)
+        sa1_app = int(row.get("SA1_OV_APP", 0))
+        sa1_pass = int(row.get("SA1_OV_PASS", 0))
+        sa1_fail = int(row.get("SA1_OV_FAIL", 0))
+        sa1_fail_pct = float(row.get("SA1_OV_PCT", 0.0))
         sa1_pass_pct = round(100.0 - sa1_fail_pct, 2) if sa1_app > 0 else 0.0
 
         # Left Box: SSC-2026 Overall
@@ -325,15 +328,15 @@ class SchoolLandscapePDF(FPDF):
         focus_subs = []
         y_curr = 79
         for sk, sname in subjects:
-            s_app = row.get(f"SSC_{sk}_APP", 0)
-            s_pass = row.get(f"SSC_{sk}_PASS", 0)
-            s_fail = row.get(f"SSC_{sk}_FAIL", 0)
-            s_ppct = row.get(f"SSC_{sk}_PCT", 0.0)
+            s_app = int(row.get(f"SSC_{sk}_APP", 0))
+            s_pass = int(row.get(f"SSC_{sk}_PASS", 0))
+            s_fail = int(row.get(f"SSC_{sk}_FAIL", 0))
+            s_ppct = float(row.get(f"SSC_{sk}_PCT", 0.0))
 
-            a_app = row.get(f"SA1_{sk}_APP", 0)
-            a_pass = row.get(f"SA1_{sk}_PASS", 0)
-            a_fail = row.get(f"SA1_{sk}_FAIL", 0)
-            a_fpct = row.get(f"SA1_{sk}_PCT", 0.0)
+            a_app = int(row.get(f"SA1_{sk}_APP", 0))
+            a_pass = int(row.get(f"SA1_{sk}_PASS", 0))
+            a_fail = int(row.get(f"SA1_{sk}_FAIL", 0))
+            a_fpct = float(row.get(f"SA1_{sk}_PCT", 0.0))
 
             if a_app == 0 and s_app == 0:
                 status_txt = "Not Applicable / Zero Roll"
@@ -362,13 +365,13 @@ class SchoolLandscapePDF(FPDF):
 
             self.set_font("Helvetica", "", 8.5)
             vals = [
-                str(s_app),
-                str(s_pass),
-                str(s_fail),
+                f"{s_app}",
+                f"{s_pass}",
+                f"{s_fail}",
                 f"{s_ppct:.1f}%",
-                str(a_app),
-                str(a_pass),
-                str(a_fail),
+                f"{a_app}",
+                f"{a_pass}",
+                f"{a_fail}",
                 f"{a_fpct:.1f}%",
             ]
             for w, v in zip(widths[1:9], vals):
@@ -406,22 +409,22 @@ class SchoolLandscapePDF(FPDF):
         self.add_page()
         self.draw_header_bar(row, 2)
 
-        tot_s = row.get("STARS_TOTAL", 0)
-        sh_cnt = row.get("SHINING_CNT", 0)
-        ri_cnt = row.get("RISING_CNT", 0)
-        bl_cnt = row.get("BLOOMING_CNT", 0)
-        sh_pct = row.get("SHINING_PCT", 0.0)
-        ri_pct = row.get("RISING_PCT", 0.0)
-        bl_pct = row.get("BLOOMING_PCT", 0.0)
+        tot_s = int(row.get("STARS_TOTAL", 0))
+        sh_cnt = int(row.get("SHINING_CNT", 0))
+        ri_cnt = int(row.get("RISING_CNT", 0))
+        bl_cnt = int(row.get("BLOOMING_CNT", 0))
+        sh_pct = float(row.get("SHINING_PCT", 0.0))
+        ri_pct = float(row.get("RISING_PCT", 0.0))
+        bl_pct = float(row.get("BLOOMING_PCT", 0.0))
 
-        gr_a = row.get("GRADE_A", 0)
-        gr_b = row.get("GRADE_B", 0)
-        gr_c = row.get("GRADE_C", 0)
-        d1 = row.get("D1", 0)
-        d2 = row.get("D2", 0)
-        d3 = row.get("D3", 0)
-        d4 = row.get("D4", 0)
-        d5 = row.get("D5", 0)
+        gr_a = int(row.get("GRADE_A", 0))
+        gr_b = int(row.get("GRADE_B", 0))
+        gr_c = int(row.get("GRADE_C", 0))
+        d1 = int(row.get("D1", 0))
+        d2 = int(row.get("D2", 0))
+        d3 = int(row.get("D3", 0))
+        d4 = int(row.get("D4", 0))
+        d5 = int(row.get("D5", 0))
 
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(20, 45, 85)
@@ -478,16 +481,16 @@ class SchoolLandscapePDF(FPDF):
         self.set_xy(8, 83)
         self.set_font("Helvetica", "B", 10)
         b_vals = [
-            str(tot_s),
-            str(gr_a),
-            str(gr_b),
-            str(gr_c),
-            str(d1),
-            str(d2),
-            str(d3),
-            str(d4),
-            str(d5),
-            str(bl_cnt),
+            f"{tot_s}",
+            f"{gr_a}",
+            f"{gr_b}",
+            f"{gr_c}",
+            f"{d1}",
+            f"{d2}",
+            f"{d3}",
+            f"{d4}",
+            f"{d5}",
+            f"{bl_cnt}",
             f"{bl_pct:.2f}%",
         ]
         for idx_b, (w, v) in enumerate(zip(b_widths, b_vals)):
@@ -598,11 +601,13 @@ def build_merged_school_data(stars_df, sa1_df, ssc_df):
         if c_ssc in merged.columns:
             merged[col] = merged[col].fillna(0)
             merged.loc[merged[col] == 0, col] = merged.loc[merged[col] == 0, c_ssc]
-        merged[col] = merged[col].fillna(0).astype(int)
+        merged[col] = pd.to_numeric(merged[col], errors="coerce").fillna(0).round(0).astype(int)
 
     for c in merged.columns:
         if c not in ["UDISE", "SCHOOL_NAME", "MANDAL", "DIVISION", "MGT", "SSC_CODE", "DISTRICT"]:
             merged[c] = pd.to_numeric(merged[c], errors="coerce").fillna(0)
+            if not c.endswith("_PCT"):
+                merged[c] = merged[c].round(0).astype(int)
 
     merged = merged[merged["SCHOOL_NAME"] != "-"].sort_values(["DIVISION", "MANDAL", "SCHOOL_NAME"]).reset_index(drop=True)
     return merged
