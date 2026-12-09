@@ -111,9 +111,6 @@ def _read_stars_sheet(file_or_df):
 
 
 def _read_multiheader_sheet(raw_df, mode="SA1"):
-    """
-    Reads 2-row merged header sheets: SA1 ANALYSIS and SSC 26 REVIEW VALUE.
-    """
     hdr_idx = 0
     for i in range(min(10, len(raw_df))):
         row_vals = [str(x).upper() for x in raw_df.iloc[i].tolist()]
@@ -239,7 +236,6 @@ class SchoolLandscapePDF(FPDF):
         self.cell(101, 5, "HM Review Meeting - Mission March SSC 2027", align="R")
 
     def add_school_report(self, row):
-        # ==================== PAGE 1: SSC-2026 vs SA-1 SUBJECT DIAGNOSTICS ====================
         self.add_page()
         self.draw_header_bar(row, 1)
 
@@ -254,7 +250,6 @@ class SchoolLandscapePDF(FPDF):
         sa1_fail_pct = float(row.get("SA1_OV_PCT", 0.0))
         sa1_pass_pct = round(100.0 - sa1_fail_pct, 2) if sa1_app > 0 else 0.0
 
-        # Left Box: SSC-2026 Overall (with Fail % instead of Pass %)
         self.set_fill_color(235, 245, 255)
         self.set_draw_color(40, 100, 180)
         self.rect(8, 41, 138, 19, "FD")
@@ -271,7 +266,6 @@ class SchoolLandscapePDF(FPDF):
             f"Appeared: {ssc_app}    |    Passed: {ssc_pass}    |    Failed: {ssc_fail}    |    Fail %: {ssc_fail_pct:.2f}%",
         )
 
-        # Right Box: Present SA-1 Overall
         self.set_fill_color(255, 244, 235)
         self.set_draw_color(200, 95, 30)
         self.rect(151, 41, 138, 19, "FD")
@@ -293,12 +287,10 @@ class SchoolLandscapePDF(FPDF):
         self.set_xy(8, 62.5)
         self.cell(281, 5.5, "SUBJECT-WISE COMPARATIVE ANALYSIS: SSC-2026 vs PRESENT SA-1 (ALL 7 SUBJECTS)", ln=1)
 
-        # 2-Tier Table Header: Top Group Header (SSC RESULT 2026 | SA-1 RESULT 2027) + Sub-columns
         widths = [53, 18, 18, 18, 22, 18, 18, 18, 22, 76]
-        w_ssc_group = sum(widths[1:5])  # 76mm
-        w_sa1_group = sum(widths[5:9])  # 76mm
+        w_ssc_group = sum(widths[1:5])
+        w_sa1_group = sum(widths[5:9])
 
-        # Tier 1 Group Header Row (Y = 69, H = 6.5)
         self.set_xy(8, 69)
         self.set_fill_color(18, 42, 80)
         self.set_text_color(255, 255, 255)
@@ -314,7 +306,6 @@ class SchoolLandscapePDF(FPDF):
         self.set_fill_color(18, 42, 80)
         self.cell(widths[9], 6.5, "", border="LTR", align="C", fill=True)
 
-        # Tier 2 Column Header Row (Y = 75.5, H = 6.5)
         sub_headers = [
             "SUBJECT",
             "App",
@@ -432,7 +423,6 @@ class SchoolLandscapePDF(FPDF):
         self.multi_cell(273, 5.5, notes)
         self.draw_footer(row)
 
-        # ==================== PAGE 2: STARS CATEGORISATION & ACTION PLAN ====================
         self.add_page()
         self.draw_header_bar(row, 2)
 
@@ -448,4 +438,41 @@ class SchoolLandscapePDF(FPDF):
         gr_b = int(row.get("GRADE_B", 0))
         gr_c = int(row.get("GRADE_C", 0))
         d1 = int(row.get("D1", 0))
-        d2 = int(row.get("D2",
+        d2 = int(row.get("D2", 0))
+        d3 = int(row.get("D3", 0))
+        d4 = int(row.get("D4", 0))
+        d5 = int(row.get("D5", 0))
+
+        self.set_font("Helvetica", "B", 10)
+        self.set_text_color(20, 45, 85)
+        self.set_xy(8, 41)
+        self.cell(281, 6, "MISSION MARCH SSC 2027 - STUDENT CATEGORISATION (AS PER ACTION PLAN / STARS DATA)", ln=1)
+
+        cards = [
+            ("TOTAL CLASS X STUDENTS", f"{tot_s}", "100% Enrolled", (235, 242, 252), (25, 60, 120)),
+            ("SHINING STARS (GRADE A)", f"{sh_cnt}", f"{sh_pct:.1f}%  |  >=80% All Sub", (230, 248, 238), (15, 115, 55)),
+            ("RISING STARS (GRADE B & C)", f"{ri_cnt}", f"{ri_pct:.1f}%  |  45% to 79%", (255, 248, 225), (165, 105, 0)),
+            ("BLOOMING STARS (D1 to D5)", f"{bl_cnt}", f"{bl_pct:.1f}%  |  HIGHEST PRIORITY", (255, 232, 232), (185, 20, 20)),
+        ]
+        x_card = 8
+        for title_c, big_num, sub_c, bg_c, fg_c in cards:
+            self.set_fill_color(*bg_c)
+            self.set_draw_color(*fg_c)
+            self.rect(x_card, 48, 67, 23, "FD")
+            self.set_xy(x_card + 2, 49.5)
+            self.set_font("Helvetica", "B", 7.5)
+            self.set_text_color(*fg_c)
+            self.cell(63, 4, title_c, align="C")
+
+            self.set_xy(x_card + 2, 54.5)
+            self.set_font("Helvetica", "B", 14)
+            self.cell(63, 8, big_num, align="C")
+
+            self.set_xy(x_card + 2, 63.5)
+            self.set_font("Helvetica", "B", 7.5)
+            self.set_text_color(50, 55, 65)
+            self.cell(63, 5, sub_c, align="C")
+            x_card += 71.3
+
+        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
+        b_headers = [
