@@ -27,6 +27,30 @@ def _num(val, is_float=False):
         return 0.0 if is_float else 0
 
 
+def _parse_mark(val):
+    if pd.isna(val):
+        return None
+    s = str(val).strip().upper()
+    if s in ["", "-", "NA", "NAN", "NONE", "AB", "ABSENT", "A"]:
+        return None
+    try:
+        return float(s)
+    except Exception:
+        return None
+
+
+def _is_fail_flag(status_val, mark_val):
+    if pd.notna(status_val):
+        st_str = str(status_val).strip().upper()
+        if st_str in ["FAIL", "F", "FAILED"]:
+            return True
+        if st_str in ["PASS", "P", "PASSED"]:
+            return False
+    if mark_val is not None and mark_val < 35:
+        return True
+    return False
+
+
 def _read_stars_sheet(file_or_df):
     df = file_or_df.copy()
     df.columns = [str(c).strip().upper() for c in df.columns]
@@ -179,6 +203,138 @@ def _read_multiheader_sheet(raw_df, mode="SA1"):
     return pd.DataFrame(records)
 
 
+def _read_sa1_marks_sheet(raw_df):
+    """
+    Aggregates 4th sheet (SA 1-MARKS) per school (UDISE):
+    - HM_TOTAL, HM_A, HM_B, HM_C, HM_D1..HM_D5, HM_SHINING, HM_RISING, HM_BLOOMING, HM_BLOOMING_PCT
+    - Subject-wise counts for D-1 (1 fail), D-2 to D-4 (2+ fails), and D-5 (35-44% low pass)
+    """
+    sub_codes = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]
+    empty_cols = [
+        "UDISE", "HM_TOTAL", "HM_A", "HM_B", "HM_C", "HM_D1", "HM_D2", "HM_D3", "HM_D4", "HM_D5",
+        "HM_SHINING", "HM_RISING", "HM_BLOOMING", "HM_BLOOMING_PCT",
+    ]
+    for grp_tag in ["D1", "D24", "D5"]:
+        for sc in sub_codes:
+            empty_cols.append(f"HM_{grp_tag}_{sc}")
+
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    norm_cols = [str(c).strip().upper().replace("\n", " ") for c in raw_df.columns]
+
+    def _find_col(keywords, default_idx=None):
+        for kw in keywords:
+            for idx, c in enumerate(norm_cols):
+                if kw in c:
+                    return idx
+        return default_idx
+
+    idx_udise = _find_col(["SCHOOL_CODE", "SCHOOL CODE", "UDISE"], 2)
+    idx_st_name = _find_col(["STUDENT_NAME", "STUDENT NAME"], 5)
+
+    subject_defs = [
+        ("S1", ["FIRST LANGUAGE", "1ST LANGUAGE", "TELUGU"]),
+        ("S2", ["SECOND LANGUAGE", "2ND LANGUAGE", "HINDI"]),
+        ("S3", ["ENGLISH"]),
+        ("S4", ["MATHEMATICS", "MATHEM"]),
+        ("S5", ["SCIENCE"]),
+        ("S6", ["SOCIAL"]),
+        ("S7", ["SANSKRIT"]),
+    ]
+
+    sub_pairs = []
+    for sk, kws in subject_defs:
+        m_idx = _find_col(kws, None)
+        if m_idx is not None:
+            pf_idx = m_idx + 1 if (m_idx + 1 < len(norm_cols) and "PASS" in norm_cols[m_idx + 1]) else None
+            sub_pairs.append((sk, m_idx, pf_idx))
+
+    agg = {}
+    for _, r in raw_df.iterrows():
+        udise = _clean_udise(r.iloc[idx_udise]) if idx_udise is not None else ""
+        st_name = str(r.iloc[idx_st_name]).strip() if idx_st_name is not None and pd.notna(r.iloc[idx_st_name]) else ""
+        if len(udise) < 6 or not st_name or st_name.upper() in ["NAN", "NONE", "STUDENT_NAME"]:
+            continue
+
+        valid_marks = []
+        failed_sks = []
+        d5_sks = []
+
+        for sk, m_idx, pf_idx in sub_pairs:
+            m_val = _parse_mark(r.iloc[m_idx])
+            pf_val = r.iloc[pf_idx] if pf_idx is not None else None
+            pf_str = str(pf_val).strip().upper() if pd.notna(pf_val) else ""
+
+            if m_val is None and pf_str not in ["FAIL", "F", "PASS", "P"]:
+                continue
+
+            mark_num = m_val if m_val is not None else 0.0
+            valid_marks.append(mark_num)
+
+            if _is_fail_flag(pf_val, m_val):
+                failed_sks.append(sk)
+            elif 35 <= mark_num < 45:
+                d5_sks.append(sk)
+
+        if not valid_marks:
+            continue
+
+        if udise not in agg:
+            rec = {
+                "UDISE": udise,
+                "HM_TOTAL": 0, "HM_A": 0, "HM_B": 0, "HM_C": 0,
+                "HM_D1": 0, "HM_D2": 0, "HM_D3": 0, "HM_D4": 0, "HM_D5": 0,
+            }
+            for grp_tag in ["D1", "D24", "D5"]:
+                for sc in sub_codes:
+                    rec[f"HM_{grp_tag}_{sc}"] = 0
+            agg[udise] = rec
+
+        rec = agg[udise]
+        rec["HM_TOTAL"] += 1
+        fail_cnt = len(failed_sks)
+        min_mark = min(valid_marks)
+
+        if fail_cnt == 1:
+            rec["HM_D1"] += 1
+            for sk in failed_sks:
+                rec[f"HM_D1_{sk}"] += 1
+        elif fail_cnt == 2:
+            rec["HM_D2"] += 1
+            for sk in failed_sks:
+                rec[f"HM_D24_{sk}"] += 1
+        elif fail_cnt == 3:
+            rec["HM_D3"] += 1
+            for sk in failed_sks:
+                rec[f"HM_D24_{sk}"] += 1
+        elif fail_cnt >= 4:
+            rec["HM_D4"] += 1
+            for sk in failed_sks:
+                rec[f"HM_D24_{sk}"] += 1
+        elif min_mark < 45:
+            rec["HM_D5"] += 1
+            for sk in d5_sks:
+                rec[f"HM_D5_{sk}"] += 1
+        elif min_mark < 60:
+            rec["HM_C"] += 1
+        elif min_mark < 80:
+            rec["HM_B"] += 1
+        else:
+            rec["HM_A"] += 1
+
+    out_rows = []
+    for udise, rec in agg.items():
+        tot = rec["HM_TOTAL"]
+        rec["HM_SHINING"] = rec["HM_A"]
+        rec["HM_RISING"] = rec["HM_B"] + rec["HM_C"]
+        rec["HM_BLOOMING"] = rec["HM_D1"] + rec["HM_D2"] + rec["HM_D3"] + rec["HM_D4"] + rec["HM_D5"]
+        rec["HM_BLOOMING_PCT"] = round((rec["HM_BLOOMING"] / tot * 100), 2) if tot > 0 else 0.0
+        out_rows.append(rec)
+
+    return pd.DataFrame(out_rows) if out_rows else pd.DataFrame(columns=empty_cols)
+
+
 class SchoolLandscapePDF(FPDF):
     def __init__(self):
         super().__init__(orientation="L", unit="mm", format="A4")
@@ -186,49 +342,70 @@ class SchoolLandscapePDF(FPDF):
 
     def draw_header_bar(self, row, page_num):
         self.set_fill_color(20, 45, 85)
-        self.rect(8, 6, 281, 17, "F")
+        self.rect(8, 6, 281, 16, "F")
 
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 12)
-        self.set_xy(11, 8.5)
-        self.cell(200, 6, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
+        self.set_font("Helvetica", "B", 11.5)
+        self.set_xy(11, 8)
+        self.cell(200, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
 
-        self.set_font("Helvetica", "B", 10.5)
-        self.set_xy(205, 8.5)
-        self.cell(81, 6, f"MISSION MARCH SSC 2027 - PHASE II | PAGE {page_num}/2", align="R")
+        self.set_font("Helvetica", "B", 10)
+        self.set_xy(205, 8)
+        self.cell(81, 5.5, f"MISSION MARCH SSC 2027 - PHASE II | PAGE {page_num}/2", align="R")
 
-        self.set_font("Helvetica", "", 9.5)
+        self.set_font("Helvetica", "", 9)
         self.set_text_color(225, 235, 250)
-        self.set_xy(11, 15.5)
-        self.cell(275, 5.5, "SCHOOL-SPECIFIC ACADEMIC DIAGNOSTICS & HEADMASTER REVIEW REPORT CARD", ln=1)
+        self.set_xy(11, 14.5)
+        self.cell(275, 5, "SCHOOL-SPECIFIC ACADEMIC DIAGNOSTICS & HEADMASTER REVIEW REPORT CARD", ln=1)
 
         self.set_fill_color(242, 246, 252)
         self.set_draw_color(180, 195, 220)
-        self.rect(8, 25, 281, 19, "FD")
+        self.rect(8, 23.5, 281, 17.5, "FD")
 
         self.set_text_color(15, 30, 60)
-        self.set_font("Helvetica", "B", 12)
-        self.set_xy(11, 27)
+        self.set_font("Helvetica", "B", 11.5)
+        self.set_xy(11, 25)
         sch_title = f"{row['SCHOOL_NAME']}  (UDISE: {row['UDISE']}  |  SSC Code: {row.get('SSC_CODE', '-')})"
-        self.cell(275, 6.5, sch_title[:105], ln=1)
+        self.cell(275, 6, sch_title[:105], ln=1)
 
-        self.set_font("Helvetica", "B", 9.5)
+        self.set_font("Helvetica", "B", 9)
         self.set_text_color(45, 55, 75)
-        self.set_xy(11, 35)
+        self.set_xy(11, 32.5)
         r69 = int(row.get("ROLL_6_9", 0))
         r10 = int(row.get("ROLL_10", 0))
         rtot = int(row.get("ROLL_TOT", 0))
         meta_line = f"Division: {row.get('DIVISION', '-')}   |   Mandal: {row['MANDAL']}   |   Management: {row.get('MGT', '-')}   |   Present Roll -> 6th-9th: {r69}  |  10th Roll: {r10}  |  Total Roll: {rtot}"
-        self.cell(275, 6, meta_line, ln=1)
+        self.cell(275, 5.5, meta_line, ln=1)
 
     def draw_footer(self, row):
         self.set_draw_color(190, 200, 215)
-        self.line(8, 198, 289, 198)
-        self.set_font("Helvetica", "I", 8.5)
+        self.line(8, 199, 289, 199)
+        self.set_font("Helvetica", "I", 8)
         self.set_text_color(90, 100, 115)
-        self.set_xy(8, 199.5)
-        self.cell(180, 5.5, f"O/o District Educational Officer, West Godavari, Bhimavaram | School: {row['SCHOOL_NAME'][:55]}", align="L")
-        self.cell(101, 5.5, "HM Review Meeting - Mission March SSC 2027", align="R")
+        self.set_xy(8, 200.5)
+        self.cell(180, 5, f"O/o District Educational Officer, West Godavari, Bhimavaram | School: {row['SCHOOL_NAME'][:55]}", align="L")
+        self.cell(101, 5, "HM Review Meeting - Mission March SSC 2027", align="R")
+
+    def _draw_stars_table(self, y_top, vals_list, h_hdr=8.0, h_val=10.5):
+        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
+        b_headers = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1 Fail)", "D-2 (2 Fail)", "D-3 (3 Fail)", "D-4 (4+ Fail)", "D-5 (35-44%)", "Blooming Total", "Blooming %"]
+        self.set_xy(8, y_top)
+        self.set_fill_color(30, 55, 95)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 8.2)
+        for w, h in zip(b_widths, b_headers):
+            self.cell(w, h_hdr, h, border=1, align="C", fill=True)
+
+        self.set_xy(8, y_top + h_hdr)
+        self.set_font("Helvetica", "B", 11)
+        for idx_b, (w, v) in enumerate(zip(b_widths, vals_list)):
+            if idx_b >= 4:
+                self.set_fill_color(255, 242, 242)
+                self.set_text_color(170, 20, 20)
+            else:
+                self.set_fill_color(248, 251, 255)
+                self.set_text_color(20, 30, 50)
+            self.cell(w, h_val, v, border=1, align="C", fill=True)
 
     def add_school_report(self, row):
         # ==================== PAGE 1: FULL-PAGE SUBJECT DIAGNOSTICS ====================
@@ -246,43 +423,40 @@ class SchoolLandscapePDF(FPDF):
         sa1_fail_pct = float(row.get("SA1_OV_PCT", 0.0))
         sa1_pass_pct = round(100.0 - sa1_fail_pct, 2) if sa1_app > 0 else 0.0
 
-        # Overall Benchmark & Current Status Boxes (Y = 47 to 71, Height = 24mm)
         self.set_fill_color(235, 245, 255)
         self.set_draw_color(40, 100, 180)
-        self.rect(8, 47, 138, 24, "FD")
+        self.rect(8, 44, 138, 24, "FD")
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(20, 60, 130)
-        self.set_xy(11, 49.5)
+        self.set_xy(11, 46.5)
         self.cell(132, 6, "BENCHMARK: SSC - 2026 PUBLIC EXAMINATION OVERALL RESULT", ln=1)
         self.set_font("Helvetica", "B", 11)
         self.set_text_color(20, 20, 20)
-        self.set_xy(11, 58)
+        self.set_xy(11, 55)
         self.cell(132, 8, f"Appeared: {ssc_app}   |   Passed: {ssc_pass}   |   Failed: {ssc_fail}   |   Fail %: {ssc_fail_pct:.2f}%")
 
         self.set_fill_color(255, 244, 235)
         self.set_draw_color(200, 95, 30)
-        self.rect(151, 47, 138, 24, "FD")
+        self.rect(151, 44, 138, 24, "FD")
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(170, 65, 10)
-        self.set_xy(154, 49.5)
+        self.set_xy(154, 46.5)
         self.cell(132, 6, "CURRENT STATUS: PRESENT CLASS X SA-1 OVERALL RESULT", ln=1)
         self.set_font("Helvetica", "B", 11)
         self.set_text_color(20, 20, 20)
-        self.set_xy(154, 58)
+        self.set_xy(154, 55)
         self.cell(132, 8, f"Appeared: {sa1_app}  |  Pass: {sa1_pass} ({sa1_pass_pct:.1f}%)  |  Fail: {sa1_fail} (Fail %: {sa1_fail_pct:.2f}%)")
 
-        # Section Title (Y = 75)
         self.set_font("Helvetica", "B", 11)
         self.set_text_color(20, 45, 85)
-        self.set_xy(8, 75)
+        self.set_xy(8, 72)
         self.cell(281, 7, "SUBJECT-WISE COMPARATIVE ANALYSIS: SSC-2026 vs PRESENT SA-1 (ALL 7 SUBJECTS)", ln=1)
 
-        # 2-Tier Table Header (Y = 83 to 101, Height = 18mm)
         widths = [55, 18, 18, 18, 22, 18, 18, 18, 22, 74]
         w_ssc_group = sum(widths[1:5])
         w_sa1_group = sum(widths[5:9])
 
-        self.set_xy(8, 83)
+        self.set_xy(8, 80)
         self.set_fill_color(18, 42, 80)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 9.5)
@@ -298,7 +472,7 @@ class SchoolLandscapePDF(FPDF):
         self.cell(widths[9], 9, "", border="LTR", align="C", fill=True)
 
         sub_headers = ["SUBJECT", "App", "Pass", "Fail", "Pass%", "App", "Pass", "Fail", "Fail%", "DIAGNOSTIC STATUS & PRIORITY"]
-        self.set_xy(8, 92)
+        self.set_xy(8, 89)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 9)
         for idx_h, (w, h) in enumerate(zip(widths, sub_headers)):
@@ -323,9 +497,8 @@ class SchoolLandscapePDF(FPDF):
             ("S7", "Sanskrit / Composite"),
         ]
 
-        # 7 Rows filling Y = 101 to 192 (13mm height per row -> spacious & clear)
-        y_curr = 101
-        row_h = 13.0
+        y_curr = 98
+        row_h = 13.5
         for sk, sname in subjects:
             s_app = int(row.get(f"SSC_{sk}_APP", 0))
             s_pass = int(row.get(f"SSC_{sk}_PASS", 0))
@@ -372,18 +545,16 @@ class SchoolLandscapePDF(FPDF):
 
         self.draw_footer(row)
 
-        # ==================== PAGE 2: FULL-PAGE STARS CATEGORISATION ====================
+        # ==================== PAGE 2: STATE DATA vs SA-1 MARKS + 3 SUBJECT BREAKDOWN TABLES ====================
         self.add_page()
         self.draw_header_bar(row, 2)
 
+        # --- SECTION 1: AS PER STATE DATA (Y = 43 to 70) ---
         tot_s = int(row.get("STARS_TOTAL", 0))
         sh_cnt = int(row.get("SHINING_CNT", 0))
         ri_cnt = int(row.get("RISING_CNT", 0))
         bl_cnt = int(row.get("BLOOMING_CNT", 0))
-        sh_pct = float(row.get("SHINING_PCT", 0.0))
-        ri_pct = float(row.get("RISING_PCT", 0.0))
         bl_pct = float(row.get("BLOOMING_PCT", 0.0))
-
         gr_a = int(row.get("GRADE_A", 0))
         gr_b = int(row.get("GRADE_B", 0))
         gr_c = int(row.get("GRADE_C", 0))
@@ -393,95 +564,122 @@ class SchoolLandscapePDF(FPDF):
         d4 = int(row.get("D4", 0))
         d5 = int(row.get("D5", 0))
 
-        # Section Title (Y = 48)
-        self.set_font("Helvetica", "B", 11.5)
+        self.set_xy(8, 43)
+        self.set_font("Helvetica", "B", 9.8)
         self.set_text_color(20, 45, 85)
-        self.set_xy(8, 48)
-        self.cell(281, 8, "MISSION MARCH SSC 2027 - STUDENT CATEGORISATION (AS PER ACTION PLAN / STARS DATA)", ln=1)
+        self.cell(155, 6, "1. MISSION MARCH SSC 2027 - STUDENT CATEGORISATION (AS PER STATE DATA)", ln=0)
 
-        # 4 Large KPI Cards (Y = 59 to 103, Height = 44mm)
-        cards = [
-            ("TOTAL CLASS X STUDENTS", f"{tot_s}", "100% Enrolled", (235, 242, 252), (25, 60, 120)),
-            ("SHINING STARS (GRADE A)", f"{sh_cnt}", f"{sh_pct:.1f}%  |  >=80% All Sub", (230, 248, 238), (15, 115, 55)),
-            ("RISING STARS (GRADE B & C)", f"{ri_cnt}", f"{ri_pct:.1f}%  |  45% to 79%", (255, 248, 225), (165, 105, 0)),
-            ("BLOOMING STARS (D1 to D5)", f"{bl_cnt}", f"{bl_pct:.1f}%  |  HIGHEST PRIORITY", (255, 232, 232), (185, 20, 20)),
-        ]
-        x_card = 8
-        for title_c, big_num, sub_c, bg_c, fg_c in cards:
-            self.set_fill_color(*bg_c)
-            self.set_draw_color(*fg_c)
-            self.rect(x_card, 59, 67, 44, "FD")
-            self.set_xy(x_card + 2, 62)
-            self.set_font("Helvetica", "B", 9)
-            self.set_text_color(*fg_c)
-            self.cell(63, 6, title_c, align="C")
-
-            self.set_xy(x_card + 2, 72)
-            self.set_font("Helvetica", "B", 22)
-            self.cell(63, 14, big_num, align="C")
-
-            self.set_xy(x_card + 2, 91)
-            self.set_font("Helvetica", "B", 9)
-            self.set_text_color(50, 55, 65)
-            self.cell(63, 7, sub_c, align="C")
-            x_card += 71.3
-
-        # Detailed Grade & Blooming Breakdown Table (Y = 112 to 154, Height = 42mm)
-        self.set_font("Helvetica", "B", 11)
-        self.set_text_color(20, 45, 85)
-        self.set_xy(8, 110)
-        self.cell(281, 7, "GRADE-WISE & D-CATEGORY (BLOOMING STARS) DETAILED BREAKDOWN", ln=1)
-
-        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
-        b_headers = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1 Fail)", "D-2 (2 Fail)", "D-3 (3 Fail)", "D-4 (4+ Fail)", "D-5 (35-44%)", "Blooming Total", "Blooming %"]
-        self.set_xy(8, 119)
-        self.set_fill_color(30, 55, 95)
-        self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 8.8)
-        for w, h in zip(b_widths, b_headers):
-            self.cell(w, 13, h, border=1, align="C", fill=True)
+        self.set_text_color(15, 105, 45)
+        self.cell(126, 6, f"Shining: {sh_cnt}   |   Rising: {ri_cnt}   |   Blooming: {bl_cnt} ({bl_pct:.1f}%)", align="R", ln=1)
 
-        self.set_xy(8, 132)
-        self.set_font("Helvetica", "B", 13)
-        b_vals = [f"{tot_s}", f"{gr_a}", f"{gr_b}", f"{gr_c}", f"{d1}", f"{d2}", f"{d3}", f"{d4}", f"{d5}", f"{bl_cnt}", f"{bl_pct:.2f}%"]
-        for idx_b, (w, v) in enumerate(zip(b_widths, b_vals)):
-            if idx_b >= 4:
-                self.set_fill_color(255, 242, 242)
-                self.set_text_color(170, 20, 20)
-            else:
-                self.set_fill_color(248, 251, 255)
-                self.set_text_color(20, 30, 50)
-            self.cell(w, 18, v, border=1, align="C", fill=True)
+        state_vals = [f"{tot_s}", f"{gr_a}", f"{gr_b}", f"{gr_c}", f"{d1}", f"{d2}", f"{d3}", f"{d4}", f"{d5}", f"{bl_cnt}", f"{bl_pct:.2f}%"]
+        self._draw_stars_table(49.5, state_vals, h_hdr=7.5, h_val=9.5)
 
-        # Large Visual Stacked Progress Bar (Y = 160 to 188)
-        if tot_s > 0:
-            bar_x = 8
-            bar_w = 281
-            w_sh = (sh_cnt / tot_s) * bar_w
-            w_ri = (ri_cnt / tot_s) * bar_w
-            w_bl = bar_w - w_sh - w_ri
+        # --- SECTION 2: AS PER SA-1 MARKS (HMs SUBMITTED MARKS) (Y = 69 to 96) ---
+        hm_tot = int(row.get("HM_TOTAL", 0))
+        hm_sh = int(row.get("HM_SHINING", 0))
+        hm_ri = int(row.get("HM_RISING", 0))
+        hm_bl = int(row.get("HM_BLOOMING", 0))
+        hm_bl_pct = float(row.get("HM_BLOOMING_PCT", 0.0))
+        hm_a = int(row.get("HM_A", 0))
+        hm_b = int(row.get("HM_B", 0))
+        hm_c = int(row.get("HM_C", 0))
+        hm_d1 = int(row.get("HM_D1", 0))
+        hm_d2 = int(row.get("HM_D2", 0))
+        hm_d3 = int(row.get("HM_D3", 0))
+        hm_d4 = int(row.get("HM_D4", 0))
+        hm_d5 = int(row.get("HM_D5", 0))
 
-            if w_sh > 0:
-                self.set_fill_color(34, 150, 80)
-                self.rect(bar_x, 160, w_sh, 14, "F")
-            if w_ri > 0:
-                self.set_fill_color(235, 165, 20)
-                self.rect(bar_x + w_sh, 160, w_ri, 14, "F")
-            if w_bl > 0:
-                self.set_fill_color(210, 45, 45)
-                self.rect(bar_x + w_sh + w_ri, 160, w_bl, 14, "F")
+        self.set_xy(8, 69.5)
+        self.set_font("Helvetica", "B", 9.8)
+        self.set_text_color(155, 55, 10)
+        self.cell(165, 6, "2. AS PER SA-1 MARKS (HMs SUBMITTED MARKS - CATEGORISATION)", ln=0)
 
-            self.set_xy(8, 177)
-            self.set_font("Helvetica", "B", 10)
-            self.set_text_color(30, 35, 45)
-            self.cell(281, 8, f"DISTRIBUTION BAR:   Green = Shining ({sh_pct:.1f}%)   |   Amber = Rising ({ri_pct:.1f}%)   |   Red = Blooming Stars ({bl_pct:.1f}%)", align="C")
+        self.set_font("Helvetica", "B", 8.8)
+        self.set_text_color(170, 25, 25)
+        if hm_tot > 0:
+            self.cell(116, 6, f"Shining: {hm_sh}   |   Rising: {hm_ri}   |   Blooming: {hm_bl} ({hm_bl_pct:.1f}%)", align="R", ln=1)
+        else:
+            self.cell(116, 6, "(SA 1-MARKS Sheet Data Not Available for this School)", align="R", ln=1)
+
+        hm_vals = [f"{hm_tot}", f"{hm_a}", f"{hm_b}", f"{hm_c}", f"{hm_d1}", f"{hm_d2}", f"{hm_d3}", f"{hm_d4}", f"{hm_d5}", f"{hm_bl}", f"{hm_bl_pct:.2f}%"]
+        self._draw_stars_table(76, hm_vals, h_hdr=7.5, h_val=9.5)
+
+        # --- SECTION 3: 3 SUBJECT-WISE BREAKDOWN TABLES (Y = 98 to 195) ---
+        # 3 Side-by-Side Tables across 281mm width: each 91mm wide + 4mm gap (8, 103, 198)
+        sub_list = [
+            ("S1", "1st Language (Telugu)"),
+            ("S2", "2nd Language (Hindi)"),
+            ("S3", "English"),
+            ("S4", "Mathematics"),
+            ("S5", "General Science"),
+            ("S6", "Social Studies"),
+            ("S7", "Sanskrit / Composite"),
+        ]
+
+        tables_spec = [
+            (8, "1. D-1 (1 SUBJECT FAILED)", "HM_D1", "Failed", (28, 75, 140), (242, 247, 255)),
+            (103, "2. D-2 TO D-4 (2+ SUBJECTS FAILED)", "HM_D24", "Failed", (175, 35, 35), (255, 243, 243)),
+            (198, "3. D-5 (35-44% LOW PASS)", "HM_D5", "Students", (165, 95, 10), (255, 249, 235)),
+        ]
+
+        for x_box, t_title, prefix, cnt_label, hdr_rgb, row_tint in tables_spec:
+            # Title Banner (Y = 98, H = 8)
+            self.set_xy(x_box, 98)
+            self.set_fill_color(*hdr_rgb)
+            self.set_text_color(255, 255, 255)
+            self.set_font("Helvetica", "B", 8.8)
+            self.cell(91, 8, t_title, border=1, align="C", fill=True)
+
+            # Column Headers (Y = 106, H = 7.5)
+            self.set_xy(x_box, 106)
+            self.set_fill_color(45, 55, 75)
+            self.set_text_color(255, 255, 255)
+            self.set_font("Helvetica", "B", 8.5)
+            self.cell(63, 7.5, "  Subject", border=1, align="L", fill=True)
+            self.cell(28, 7.5, cnt_label, border=1, align="C", fill=True)
+
+            # 7 Subject Rows (Y = 113.5 to 187.0 -> 10.5mm per row)
+            y_r = 113.5
+            tot_col = 0
+            for idx_sub, (sk, sname) in enumerate(sub_list):
+                cnt_val = int(row.get(f"{prefix}_{sk}", 0))
+                tot_col += cnt_val
+                self.set_xy(x_box, y_r)
+                if cnt_val > 0:
+                    self.set_fill_color(*row_tint)
+                    self.set_text_color(20, 25, 35)
+                else:
+                    self.set_fill_color(252, 252, 253)
+                    self.set_text_color(120, 125, 135)
+
+                self.set_font("Helvetica", "B", 8.8)
+                self.cell(63, 10.5, f"  {sname}", border=1, align="L", fill=True)
+
+                self.set_font("Helvetica", "B", 10)
+                if cnt_val > 0:
+                    self.set_text_color(*hdr_rgb)
+                self.cell(28, 10.5, f"{cnt_val}", border=1, align="C", fill=True)
+                y_r += 10.5
+
+            # Total Footer Row (Y = 187.0, H = 9.0)
+            self.set_xy(x_box, y_r)
+            self.set_fill_color(235, 240, 248)
+            self.set_text_color(15, 25, 45)
+            self.set_font("Helvetica", "B", 9)
+            self.cell(63, 9.0, "  TOTAL SUBJECT INCIDENCES", border=1, align="L", fill=True)
+            self.set_font("Helvetica", "B", 10.5)
+            self.cell(28, 9.0, f"{tot_col}", border=1, align="C", fill=True)
 
         self.draw_footer(row)
 
 
-def build_merged_school_data(stars_df, sa1_df, ssc_df):
+def build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df=None):
     merged = pd.merge(stars_df, sa1_df, on="UDISE", how="outer", suffixes=("", "_SA1"))
     merged = pd.merge(merged, ssc_df, on="UDISE", how="outer", suffixes=("", "_SSC"))
+    if hm_marks_df is not None and not hm_marks_df.empty:
+        merged = pd.merge(merged, hm_marks_df, on="UDISE", how="left")
 
     for col in ["SCHOOL_NAME", "MANDAL", "DIVISION", "MGT", "SSC_CODE"]:
         c_sa1 = f"{col}_SA1"
@@ -551,26 +749,34 @@ def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
         s1_default = _find_sheet(["STARS"], 0)
         s2_default = _find_sheet(["SA1 ANALYSIS", "SA-1 ANALYSIS", "SA1"], 1)
         s3_default = _find_sheet(["SSC 26 REVIEW VALUE", "SSC 26 REVIEW", "SSC 2026"], 2)
+        s4_default = _find_sheet(["SA 1-MARKS", "SA1-MARKS", "SA 1 MARKS", "MARKS"], 3)
 
         with st.expander("Verify / Change Sheet Mapping", expanded=False):
-            c1, c2, c3 = st.columns(3)
+            c1, c2, c3, c4 = st.columns(4)
             with c1:
                 s1_name = st.selectbox("1. STARS Sheet", sheets, index=sheets.index(s1_default))
             with c2:
                 s2_name = st.selectbox("2. SA1 ANALYSIS Sheet", sheets, index=sheets.index(s2_default))
             with c3:
-                s3_name = st.selectbox("3. SSC 26 REVIEW VALUE Sheet", sheets, index=sheets.index(s3_default))
+                s3_name = st.selectbox("3. SSC 26 REVIEW Sheet", sheets, index=sheets.index(s3_default))
+            with c4:
+                s4_name = st.selectbox("4. SA 1-MARKS Sheet", sheets, index=sheets.index(s4_default))
 
         stars_raw = pd.read_excel(xl, sheet_name=s1_name)
         sa1_raw = pd.read_excel(xl, sheet_name=s2_name, header=None)
         ssc_raw = pd.read_excel(xl, sheet_name=s3_name, header=None)
 
+        hm_marks_df = None
+        if s4_name and s4_name not in [s1_name, s2_name, s3_name]:
+            sa1_marks_raw = pd.read_excel(xl, sheet_name=s4_name)
+            hm_marks_df = _read_sa1_marks_sheet(sa1_marks_raw)
+
         stars_df = _read_stars_sheet(stars_raw)
         sa1_df = _read_multiheader_sheet(sa1_raw, mode="SA1")
         ssc_df = _read_multiheader_sheet(ssc_raw, mode="SSC")
-        merged_df = build_merged_school_data(stars_df, sa1_df, ssc_df)
+        merged_df = build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df)
 
-        st.success(f"Loaded {len(merged_df)} Schools from '{s1_name}', '{s2_name}', & '{s3_name}'.")
+        st.success(f"Loaded {len(merged_df)} Schools from '{s1_name}', '{s2_name}', '{s3_name}' & '{s4_name}'.")
 
         f1, f2 = st.columns(2)
         with f1:
@@ -583,11 +789,11 @@ def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
             sel_mandal = st.selectbox("Filter by Mandal:", mandals)
         view_df = div_df if sel_mandal == "ALL MANDALS" else div_df[div_df["MANDAL"] == sel_mandal].copy()
 
-        st.dataframe(
-            view_df[["UDISE", "DIVISION", "MANDAL", "SCHOOL_NAME", "ROLL_10", "SSC_OV_PCT", "SA1_OV_PCT", "STARS_TOTAL", "SHINING_CNT", "RISING_CNT", "BLOOMING_CNT", "BLOOMING_PCT"]],
-            use_container_width=True,
-            hide_index=True,
-        )
+        display_cols = ["UDISE", "DIVISION", "MANDAL", "SCHOOL_NAME", "ROLL_10", "STARS_TOTAL", "BLOOMING_CNT", "BLOOMING_PCT"]
+        if "HM_TOTAL" in view_df.columns:
+            display_cols += ["HM_TOTAL", "HM_BLOOMING", "HM_BLOOMING_PCT"]
+
+        st.dataframe(view_df[display_cols], use_container_width=True, hide_index=True)
 
         col_a, col_b = st.columns(2)
 
