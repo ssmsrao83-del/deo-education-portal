@@ -3244,5 +3244,7 @@ with tab5:
 # ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
 # ==============================================================================
 with tab6:
-    from school_review_cards import render_school_review_cards_tab
-    render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx")
+    import importlib
+    import school_review_cards
+    importlib.reload(school_review_cards)
+    school_review_cards.render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx")
