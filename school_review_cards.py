@@ -474,5 +474,17 @@ class SchoolLandscapePDF(FPDF):
             self.cell(63, 5, sub_c, align="C")
             x_card += 71.3
 
-        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
+      b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
         b_headers = [
+            "Total",
+            "Grade A",
+            "Grade B",
+            "Grade C",
+            "D-1 (1 Fail)",
+            "D-2 (2 Fail)",
+            "D-3 (3 Fail)",
+            "D-4 (4+ Fail)",
+            "D-5 (35-44%)",
+            "Blooming Total",
+            "Blooming %",
+        ]
