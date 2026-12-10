@@ -466,7 +466,6 @@ class SchoolLandscapePDF(FPDF):
         self.set_fill_color(18, 42, 80)
         self.cell(widths[9], 9, "", border="LTR", align="C", fill=True)
 
-        # Both SSC 2026 and SA-1 2027 now show Fail% for direct comparison
         sub_headers = ["SUBJECT", "App", "Pass", "Fail", "Fail%", "App", "Pass", "Fail", "Fail%", "DIAGNOSTIC STATUS & PRIORITY"]
         self.set_xy(8, 89)
         self.set_text_color(255, 255, 255)
@@ -584,6 +583,7 @@ class SchoolLandscapePDF(FPDF):
         hm_d3 = int(row.get("HM_D3", 0))
         hm_d4 = int(row.get("HM_D4", 0))
         hm_d5 = int(row.get("HM_D5", 0))
+        hm_d24_students = hm_d2 + hm_d3 + hm_d4
 
         self.set_xy(8, 69.5)
         self.set_font("Helvetica", "B", 9.8)
@@ -610,13 +610,14 @@ class SchoolLandscapePDF(FPDF):
             ("S7", "Sanskrit / Composite"),
         ]
 
+        # Footer total matches the exact student count from Table 2 above (hm_d1, hm_d2+hm_d3+hm_d4, hm_d5)
         tables_spec = [
-            (8, "1. D-1 (1 SUBJECT FAILED)", "HM_D1", "Failed", (28, 75, 140), (242, 247, 255)),
-            (103, "2. D-2 TO D-4 (2+ SUBJECTS FAILED)", "HM_D24", "Failed", (175, 35, 35), (255, 243, 243)),
-            (198, "3. D-5 (35-44% LOW PASS)", "HM_D5", "Students", (165, 95, 10), (255, 249, 235)),
+            (8, "1. D-1 (1 SUBJECT FAILED)", "HM_D1", "Failed", (28, 75, 140), (242, 247, 255), "TOTAL D-1 STUDENTS", hm_d1),
+            (103, "2. D-2 TO D-4 (2+ SUBJECTS FAILED)", "HM_D24", "Failed", (175, 35, 35), (255, 243, 243), "TOTAL D-2 TO D-4 STUDENTS", hm_d24_students),
+            (198, "3. D-5 (35-44% LOW PASS)", "HM_D5", "Students", (165, 95, 10), (255, 249, 235), "TOTAL D-5 STUDENTS", hm_d5),
         ]
 
-        for x_box, t_title, prefix, cnt_label, hdr_rgb, row_tint in tables_spec:
+        for x_box, t_title, prefix, cnt_label, hdr_rgb, row_tint, footer_lbl, matched_student_total in tables_spec:
             self.set_xy(x_box, 98)
             self.set_fill_color(*hdr_rgb)
             self.set_text_color(255, 255, 255)
@@ -631,10 +632,8 @@ class SchoolLandscapePDF(FPDF):
             self.cell(28, 7.5, cnt_label, border=1, align="C", fill=True)
 
             y_r = 113.5
-            tot_col = 0
             for idx_sub, (sk, sname) in enumerate(sub_list):
                 cnt_val = int(row.get(f"{prefix}_{sk}", 0))
-                tot_col += cnt_val
                 self.set_xy(x_box, y_r)
                 if cnt_val > 0:
                     self.set_fill_color(*row_tint)
@@ -655,10 +654,11 @@ class SchoolLandscapePDF(FPDF):
             self.set_xy(x_box, y_r)
             self.set_fill_color(235, 240, 248)
             self.set_text_color(15, 25, 45)
-            self.set_font("Helvetica", "B", 9)
-            self.cell(63, 9.0, "  TOTAL SUBJECT INCIDENCES", border=1, align="L", fill=True)
+            self.set_font("Helvetica", "B", 8.8)
+            self.cell(63, 9.0, f"  {footer_lbl}", border=1, align="L", fill=True)
             self.set_font("Helvetica", "B", 10.5)
-            self.cell(28, 9.0, f"{tot_col}", border=1, align="C", fill=True)
+            self.set_text_color(*hdr_rgb)
+            self.cell(28, 9.0, f"{matched_student_total}", border=1, align="C", fill=True)
 
         self.draw_footer(row)
 
