@@ -4,6 +4,12 @@ import zipfile
 import pandas as pd
 import streamlit as st
 from fpdf import FPDF
+from docx import Document
+from docx.shared import Inches, Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
 
 
 def _clean_udise(val):
@@ -403,7 +409,6 @@ class SchoolLandscapePDF(FPDF):
             self.cell(w, h_val, v, border=1, align="C", fill=True)
 
     def add_school_report(self, row):
-        # ==================== PAGE 1: FULL-PAGE SUBJECT DIAGNOSTICS ====================
         self.add_page()
         self.draw_header_bar(row, 1)
 
@@ -540,7 +545,6 @@ class SchoolLandscapePDF(FPDF):
 
         self.draw_footer(row)
 
-        # ==================== PAGE 2: STATE DATA vs SA-1 MARKS + 3 SUBJECT BREAKDOWN TABLES ====================
         self.add_page()
         self.draw_header_bar(row, 2)
 
@@ -662,7 +666,462 @@ class SchoolLandscapePDF(FPDF):
         self.draw_footer(row)
 
 
-# ==================== NEW: DISTRICT MANDAL-WISE 2-PAGE REVIEW CARD PDF ====================
+# ==================== WORD (.DOCX) A4 PORTRAIT DISTRICT MANDAL REVIEW CARD ====================
+def _set_cell_bg(cell, hex_color):
+    shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>')
+    cell._tc.get_or_add_tcPr().append(shading)
+
+
+def _set_cell_margins(cell, top=35, bottom=35, left=35, right=35):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = OxmlElement('w:tcMar')
+    for m, val in [('top', top), ('bottom', bottom), ('left', left), ('right', right)]:
+        node = OxmlElement(f'w:{m}')
+        node.set(qn('w:w'), str(val))
+        node.set(qn('w:type'), 'dxa')
+        tcMar.append(node)
+    tcPr.append(tcMar)
+
+
+def _set_table_borders(table, border_color="B0BEC5"):
+    tblPr = table._tbl.tblPr
+    borders = parse_xml(f'''
+        <w:tblBorders {nsdecls("w")}>
+            <w:top w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>
+            <w:bottom w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>
+            <w:left w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>
+            <w:right w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>
+            <w:insideH w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>
+            <w:insideV w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>
+        </w:tblBorders>
+    ''')
+    tblPr.append(borders)
+
+
+def _format_cell(cell, text, font_size=7.5, bold=True, color_rgb=(20, 25, 35), align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex=None, pad_v=30, pad_h=25):
+    cell.text = ""
+    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    _set_cell_margins(cell, top=pad_v, bottom=pad_v, left=pad_h, right=pad_h)
+    if bg_hex:
+        _set_cell_bg(cell, bg_hex)
+    p = cell.paragraphs[0]
+    p.alignment = align
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.05
+    run = p.add_run(str(text))
+    run.font.name = "Calibri"
+    run.font.size = Pt(font_size)
+    run.bold = bold
+    run.font.color.rgb = RGBColor(*color_rgb)
+
+
+def generate_district_mandal_word_portrait(merged_df):
+    valid_df = merged_df.copy()
+    valid_df["MANDAL_CLEAN"] = valid_df["MANDAL"].fillna("-").astype(str).str.strip().str.upper()
+    valid_df = valid_df[~valid_df["MANDAL_CLEAN"].isin(["", "-", "NAN", "NONE"])].copy()
+
+    sum_cols = [c for c in valid_df.columns if c not in [
+        "UDISE", "SCHOOL_NAME", "MANDAL", "MANDAL_CLEAN", "DIVISION", "MGT", "SSC_CODE", "DISTRICT"
+    ] and not c.endswith("_PCT")]
+
+    mandal_grp = valid_df.groupby("MANDAL_CLEAN", as_index=False)[sum_cols].sum()
+    sch_cnt_df = valid_df.groupby("MANDAL_CLEAN", as_index=False)["UDISE"].nunique().rename(columns={"UDISE": "SCH_CNT"})
+    mandal_df = pd.merge(sch_cnt_df, mandal_grp, on="MANDAL_CLEAN").sort_values("MANDAL_CLEAN").reset_index(drop=True)
+
+    tot_schools = int(mandal_df["SCH_CNT"].sum())
+    tot_roll_10 = int(mandal_df["ROLL_10"].sum())
+
+    doc = Document()
+
+    # Strict A4 Portrait Setup (8.27 x 11.69 inches) with narrow 0.32 in margins -> usable width = 7.63 in
+    sec = doc.sections[0]
+    sec.page_width = Inches(8.27)
+    sec.page_height = Inches(11.69)
+    sec.top_margin = Inches(0.32)
+    sec.bottom_margin = Inches(0.30)
+    sec.left_margin = Inches(0.32)
+    sec.right_margin = Inches(0.32)
+
+    def _add_banner(page_no, subtitle):
+        tbl_h = doc.add_table(rows=1, cols=2)
+        tbl_h.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl_h.autofit = False
+        tbl_h.columns[0].width = Inches(5.33)
+        tbl_h.columns[1].width = Inches(2.30)
+
+        c0, c1 = tbl_h.rows[0].cells[0], tbl_h.rows[0].cells[1]
+        _set_cell_bg(c0, "142D55")
+        _set_cell_bg(c1, "142D55")
+        _set_cell_margins(c0, top=60, bottom=60, left=90, right=40)
+        _set_cell_margins(c1, top=60, bottom=60, left=40, right=90)
+
+        p0 = c0.paragraphs[0]
+        p0.paragraph_format.space_before = Pt(0)
+        p0.paragraph_format.space_after = Pt(1)
+        r0 = p0.add_run("SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT\n")
+        r0.font.name = "Calibri"
+        r0.font.size = Pt(10.5)
+        r0.bold = True
+        r0.font.color.rgb = RGBColor(255, 255, 255)
+
+        r0_sub = p0.add_run(subtitle)
+        r0_sub.font.name = "Calibri"
+        r0_sub.font.size = Pt(8.2)
+        r0_sub.bold = True
+        r0_sub.font.color.rgb = RGBColor(220, 235, 255)
+
+        p1 = c1.paragraphs[0]
+        p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p1.paragraph_format.space_before = Pt(0)
+        p1.paragraph_format.space_after = Pt(1)
+        r1 = p1.add_run(f"STATE REVIEW BRIEF | PAGE {page_no}/2\n")
+        r1.font.name = "Calibri"
+        r1.font.size = Pt(9.2)
+        r1.bold = True
+        r1.font.color.rgb = RGBColor(255, 230, 150)
+
+        r1_sub = p1.add_run(f"High Schools: {tot_schools} | Class X Roll: {tot_roll_10:,}")
+        r1_sub.font.name = "Calibri"
+        r1_sub.font.size = Pt(8.2)
+        r1_sub.bold = True
+        r1_sub.font.color.rgb = RGBColor(235, 242, 255)
+
+    def _add_footer_note():
+        p_f = doc.add_paragraph()
+        p_f.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_f.paragraph_format.space_before = Pt(3)
+        p_f.paragraph_format.space_after = Pt(0)
+        rf = p_f.add_run("O/o District Educational Officer, West Godavari, Bhimavaram  |  District Collector's State Review - Mission March SSC 2027")
+        rf.font.name = "Calibri"
+        rf.font.size = Pt(7.5)
+        rf.italic = True
+        rf.font.color.rgb = RGBColor(90, 100, 115)
+
+    # ==================== PAGE 1: MANDAL-WISE CONSOLIDATED ABSTRACT ====================
+    _add_banner(1, "MANDAL-WISE PERFORMANCE ABSTRACT (SSC-2026 vs SA-1 2027 & MISSION MARCH STARS)")
+
+    p_gap = doc.add_paragraph()
+    p_gap.paragraph_format.space_before = Pt(2)
+    p_gap.paragraph_format.space_after = Pt(2)
+
+    # 17 Columns summing to 7.63 inches
+    col_widths_p1 = [
+        0.24, 1.15, 0.30,                # Sl, Mandal, Sch (1.69)
+        0.38, 0.38, 0.34, 0.44,          # SSC: App, Pass, Fail, Pass% (1.54)
+        0.38, 0.38, 0.34, 0.44,          # SA1: App, Pass, Fail, Pass% (1.54)
+        0.42, 0.40, 0.40, 0.40, 0.56, 0.68  # STARS: Tot, Shin, Ris, Bloom, State Bl%, HM SA1 Bl% (2.86) -> Total = 7.63 in
+    ]
+
+    n_mandals = len(mandal_df)
+    tbl1 = doc.add_table(rows=n_mandals + 3, cols=17)
+    tbl1.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl1.autofit = False
+    _set_table_borders(tbl1, "90A4AE")
+
+    # Row 0: Group Headers
+    r0_cells = tbl1.rows[0].cells
+    c_prof = r0_cells[0].merge(r0_cells[2])
+    c_ssc = r0_cells[3].merge(r0_cells[6])
+    c_sa1 = r0_cells[7].merge(r0_cells[10])
+    c_stars = r0_cells[11].merge(r0_cells[16])
+
+    _format_cell(c_prof, "MANDAL PROFILE", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 35, 20)
+    _format_cell(c_ssc, "SSC PUBLIC EXAM - 2026", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 35, 20)
+    _format_cell(c_sa1, "PRESENT CLASS X SA-1 (2026-27)", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 35, 20)
+    _format_cell(c_stars, "MISSION MARCH SSC 2027 - STARS", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "16693A", 35, 20)
+
+    # Row 1: Column Sub-headers
+    sub_hdrs_p1 = [
+        "Sl", "Mandal Name", "Sch",
+        "App", "Pass", "Fail", "Pass%",
+        "App", "Pass", "Fail", "Pass%",
+        "Total", "Shin", "Ris", "Blm", "State Bl%", "HM SA1 Bl%"
+    ]
+    hdr_bgs = [
+        "203C69", "203C69", "203C69",
+        "2862AA", "2862AA", "2862AA", "2862AA",
+        "BE521E", "BE521E", "BE521E", "BE521E",
+        "1E7D46", "1E7D46", "1E7D46", "1E7D46", "1E7D46", "1E7D46"
+    ]
+    for c_i, (h_txt, bg_c) in enumerate(zip(sub_hdrs_p1, hdr_bgs)):
+        cell = tbl1.rows[1].cells[c_i]
+        _format_cell(cell, h_txt, 7.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bg_c, 35, 15)
+
+    # Data Rows
+    for idx_m, r in mandal_df.iterrows():
+        row_cells = tbl1.rows[idx_m + 2].cells
+        bg_row = "FFFFFF" if idx_m % 2 == 0 else "F4F7FC"
+
+        ssc_a = int(r["SSC_OV_APP"])
+        ssc_p = int(r["SSC_OV_PASS"])
+        ssc_f = int(r["SSC_OV_FAIL"])
+        ssc_ppct = round((ssc_p / ssc_a * 100), 1) if ssc_a > 0 else 0.0
+
+        sa1_a = int(r["SA1_OV_APP"])
+        sa1_p = int(r["SA1_OV_PASS"])
+        sa1_f = int(r["SA1_OV_FAIL"])
+        sa1_ppct = round((sa1_p / sa1_a * 100), 1) if sa1_a > 0 else 0.0
+
+        st_t = int(r["STARS_TOTAL"])
+        st_sh = int(r["SHINING_CNT"])
+        st_ri = int(r["RISING_CNT"])
+        st_bl = int(r["BLOOMING_CNT"])
+        st_bl_pct = round((st_bl / st_t * 100), 1) if st_t > 0 else 0.0
+
+        hm_t = int(r.get("HM_TOTAL", 0))
+        hm_bl = int(r.get("HM_BLOOMING", 0))
+        hm_bl_pct = round((hm_bl / hm_t * 100), 1) if hm_t > 0 else 0.0
+
+        vals = [
+            f"{idx_m + 1}",
+            f"{r['MANDAL_CLEAN'][:20]}",
+            f"{int(r['SCH_CNT'])}",
+            f"{ssc_a}", f"{ssc_p}", f"{ssc_f}", f"{ssc_ppct:.1f}%",
+            f"{sa1_a}", f"{sa1_p}", f"{sa1_f}", f"{sa1_ppct:.1f}%",
+            f"{st_t}", f"{st_sh}", f"{st_ri}", f"{st_bl}", f"{st_bl_pct:.1f}%",
+            f"{hm_bl_pct:.1f}%" if hm_t > 0 else "-"
+        ]
+
+        for c_i, val_txt in enumerate(vals):
+            c_bg = bg_row
+            c_fg = (20, 25, 35)
+            al = WD_ALIGN_PARAGRAPH.LEFT if c_i == 1 else WD_ALIGN_PARAGRAPH.CENTER
+
+            if c_i in [6, 10]:
+                pv = ssc_ppct if c_i == 6 else sa1_ppct
+                if pv < 75.0:
+                    c_bg = "FFE8E8"
+                    c_fg = (175, 20, 20)
+                elif pv >= 90.0:
+                    c_bg = "E8FAEE"
+                    c_fg = (15, 115, 50)
+            elif c_i in [15, 16] and val_txt != "-":
+                bv = st_bl_pct if c_i == 15 else hm_bl_pct
+                if bv >= 25.0:
+                    c_bg = "FFEBEB"
+                    c_fg = (175, 20, 20)
+
+            _format_cell(row_cells[c_i], val_txt, 7.2, True, c_fg, al, c_bg, 38, 15)
+
+    # Grand Total Row
+    d_ssc_a = int(mandal_df["SSC_OV_APP"].sum())
+    d_ssc_p = int(mandal_df["SSC_OV_PASS"].sum())
+    d_ssc_f = int(mandal_df["SSC_OV_FAIL"].sum())
+    d_ssc_ppct = round((d_ssc_p / d_ssc_a * 100), 1) if d_ssc_a > 0 else 0.0
+
+    d_sa1_a = int(mandal_df["SA1_OV_APP"].sum())
+    d_sa1_p = int(mandal_df["SA1_OV_PASS"].sum())
+    d_sa1_f = int(mandal_df["SA1_OV_FAIL"].sum())
+    d_sa1_ppct = round((d_sa1_p / d_sa1_a * 100), 1) if d_sa1_a > 0 else 0.0
+
+    d_st_t = int(mandal_df["STARS_TOTAL"].sum())
+    d_st_sh = int(mandal_df["SHINING_CNT"].sum())
+    d_st_ri = int(mandal_df["RISING_CNT"].sum())
+    d_st_bl = int(mandal_df["BLOOMING_CNT"].sum())
+    d_st_bl_pct = round((d_st_bl / d_st_t * 100), 1) if d_st_t > 0 else 0.0
+
+    d_hm_t = int(mandal_df["HM_TOTAL"].sum()) if "HM_TOTAL" in mandal_df.columns else 0
+    d_hm_bl = int(mandal_df["HM_BLOOMING"].sum()) if "HM_BLOOMING" in mandal_df.columns else 0
+    d_hm_bl_pct = round((d_hm_bl / d_hm_t * 100), 1) if d_hm_t > 0 else 0.0
+
+    tot_cells = tbl1.rows[n_mandals + 2].cells
+    tot_vals = [
+        "", "DISTRICT TOTAL", f"{tot_schools}",
+        f"{d_ssc_a}", f"{d_ssc_p}", f"{d_ssc_f}", f"{d_ssc_ppct:.1f}%",
+        f"{d_sa1_a}", f"{d_sa1_p}", f"{d_sa1_f}", f"{d_sa1_ppct:.1f}%",
+        f"{d_st_t}", f"{d_st_sh}", f"{d_st_ri}", f"{d_st_bl}", f"{d_st_bl_pct:.1f}%",
+        f"{d_hm_bl_pct:.1f}%" if d_hm_t > 0 else "-"
+    ]
+    for c_i, val_txt in enumerate(tot_vals):
+        al = WD_ALIGN_PARAGRAPH.LEFT if c_i == 1 else WD_ALIGN_PARAGRAPH.CENTER
+        _format_cell(tot_cells[c_i], val_txt, 7.3, True, (255, 255, 255), al, "142D55", 45, 15)
+
+    for row in tbl1.rows:
+        for idx_c, w_in in enumerate(col_widths_p1):
+            row.cells[idx_c].width = Inches(w_in)
+
+    _add_footer_note()
+
+    # ==================== PAGE 2: DISTRICT CATEGORISATION & SUBJECT DIAGNOSTICS ====================
+    doc.add_page_break()
+    _add_banner(2, "DISTRICT CONSOLIDATED CATEGORISATION & SUBJECT-WISE DIAGNOSTICS")
+
+    def _add_sec_title(txt, color_rgb=(20, 45, 85)):
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(6)
+        p.paragraph_format.space_after = Pt(2)
+        r = p.add_run(txt)
+        r.font.name = "Calibri"
+        r.font.size = Pt(9.5)
+        r.bold = True
+        r.font.color.rgb = RGBColor(*color_rgb)
+
+    def _add_stars_strip_word(vals_list):
+        # 11 cols summing to 7.63 in
+        w_strip = [0.68, 0.62, 0.62, 0.62, 0.68, 0.68, 0.68, 0.68, 0.68, 0.85, 0.84]
+        h_strip = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1F)", "D-2 (2F)", "D-3 (3F)", "D-4 (4+F)", "D-5 (35-44)", "Blooming", "Bloom %"]
+        t = doc.add_table(rows=2, cols=11)
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        t.autofit = False
+        _set_table_borders(t, "90A4AE")
+        for i, (h_t, v_t, w_in) in enumerate(zip(h_strip, vals_list, w_strip)):
+            c_top = t.rows[0].cells[i]
+            c_bot = t.rows[1].cells[i]
+            c_top.width = Inches(w_in)
+            c_bot.width = Inches(w_in)
+            _format_cell(c_top, h_t, 7.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1E375F", 35, 15)
+            if i >= 4:
+                _format_cell(c_bot, v_t, 9.0, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "FFF2F2", 45, 15)
+            else:
+                _format_cell(c_bot, v_t, 9.0, True, (20, 30, 50), WD_ALIGN_PARAGRAPH.CENTER, "F8FBFF", 45, 15)
+
+    # Section 1: State Data
+    gr_a = int(mandal_df["GRADE_A"].sum())
+    gr_b = int(mandal_df["GRADE_B"].sum())
+    gr_c = int(mandal_df["GRADE_C"].sum())
+    d1 = int(mandal_df["D1"].sum())
+    d2 = int(mandal_df["D2"].sum())
+    d3 = int(mandal_df["D3"].sum())
+    d4 = int(mandal_df["D4"].sum())
+    d5 = int(mandal_df["D5"].sum())
+
+    _add_sec_title(f"1. DISTRICT STUDENT CATEGORISATION (AS PER STATE DATA)  —  Shining: {d_st_sh:,} | Rising: {d_st_ri:,} | Blooming: {d_st_bl:,} ({d_st_bl_pct:.2f}%)", (20, 45, 85))
+    state_vals = [f"{d_st_t:,}", f"{gr_a:,}", f"{gr_b:,}", f"{gr_c:,}", f"{d1:,}", f"{d2:,}", f"{d3:,}", f"{d4:,}", f"{d5:,}", f"{d_st_bl:,}", f"{d_st_bl_pct:.2f}%"]
+    _add_stars_strip_word(state_vals)
+
+    # Section 2: HM SA-1 Marks
+    hm_sh = int(mandal_df["HM_SHINING"].sum()) if "HM_SHINING" in mandal_df.columns else 0
+    hm_ri = int(mandal_df["HM_RISING"].sum()) if "HM_RISING" in mandal_df.columns else 0
+    hm_a = int(mandal_df["HM_A"].sum()) if "HM_A" in mandal_df.columns else 0
+    hm_b = int(mandal_df["HM_B"].sum()) if "HM_B" in mandal_df.columns else 0
+    hm_c = int(mandal_df["HM_C"].sum()) if "HM_C" in mandal_df.columns else 0
+    hm_d1 = int(mandal_df["HM_D1"].sum()) if "HM_D1" in mandal_df.columns else 0
+    hm_d2 = int(mandal_df["HM_D2"].sum()) if "HM_D2" in mandal_df.columns else 0
+    hm_d3 = int(mandal_df["HM_D3"].sum()) if "HM_D3" in mandal_df.columns else 0
+    hm_d4 = int(mandal_df["HM_D4"].sum()) if "HM_D4" in mandal_df.columns else 0
+    hm_d5 = int(mandal_df["HM_D5"].sum()) if "HM_D5" in mandal_df.columns else 0
+    hm_d24_tot = hm_d2 + hm_d3 + hm_d4
+
+    _add_sec_title(f"2. DISTRICT STUDENT CATEGORISATION (HMs SUBMITTED SA-1 MARKS)  —  Shining: {hm_sh:,} | Rising: {hm_ri:,} | Blooming: {d_hm_bl:,} ({d_hm_bl_pct:.2f}%)", (155, 55, 10))
+    hm_vals = [f"{d_hm_t:,}", f"{hm_a:,}", f"{hm_b:,}", f"{hm_c:,}", f"{hm_d1:,}", f"{hm_d2:,}", f"{hm_d3:,}", f"{hm_d4:,}", f"{hm_d5:,}", f"{d_hm_bl:,}", f"{d_hm_bl_pct:.2f}%"]
+    _add_stars_strip_word(hm_vals)
+
+    # Section 3: Subject-wise Table (13 cols summing to 7.63 in)
+    _add_sec_title("3. DISTRICT SUBJECT-WISE PERFORMANCE (SSC-2026 vs SA-1 2027) & BLOOMING SUBJECT BREAKDOWN", (20, 45, 85))
+
+    w_sub = [1.45, 0.48, 0.48, 0.44, 0.50, 0.48, 0.48, 0.44, 0.50, 0.58, 0.60, 0.60, 0.60]  # sum = 7.63 in
+    tbl_s = doc.add_table(rows=10, cols=13)
+    tbl_s.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl_s.autofit = False
+    _set_table_borders(tbl_s, "90A4AE")
+
+    sr0 = tbl_s.rows[0].cells
+    c_s_lbl = sr0[0].merge(tbl_s.rows[1].cells[0])
+    c_s_ssc = sr0[1].merge(sr0[4])
+    c_s_sa1 = sr0[5].merge(sr0[8])
+    c_s_blm = sr0[9].merge(sr0[12])
+
+    _format_cell(c_s_lbl, "SUBJECT", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 40, 20)
+    _format_cell(c_s_ssc, "SSC PUBLIC EXAM - 2026", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 40, 20)
+    _format_cell(c_s_sa1, "SA-1 EXAM (2026-27)", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 40, 20)
+    _format_cell(c_s_blm, "SA-1 BLOOMING SUBJECT BREAKDOWN", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "9B1E1E", 40, 20)
+
+    s_hdr_row1 = ["App", "Pass", "Fail", "Pass%", "App", "Pass", "Fail", "Pass%", "D-1 (1F)", "D-2 to D-4", "D-5 (35-44)", "SA-1 Fail%"]
+    s_bg_row1 = ["2862AA"]*4 + ["BE521E"]*4 + ["B42D2D"]*4
+    for idx_h, (ht, bgc) in enumerate(zip(s_hdr_row1, s_bg_row1), start=1):
+        _format_cell(tbl_s.rows[1].cells[idx_h], ht, 7.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bgc, 35, 15)
+
+    subjects = [
+        ("S1", "1st Language (Telugu)"),
+        ("S2", "2nd Language (Hindi)"),
+        ("S3", "English"),
+        ("S4", "Mathematics"),
+        ("S5", "General Science"),
+        ("S6", "Social Studies"),
+        ("S7", "Sanskrit / Composite"),
+    ]
+
+    for idx_s, (sk, sname) in enumerate(subjects):
+        r_cells = tbl_s.rows[idx_s + 2].cells
+        bg_r = "FFFFFF" if idx_s % 2 == 0 else "F6F9FE"
+
+        sa = int(mandal_df[f"SSC_{sk}_APP"].sum())
+        sp = int(mandal_df[f"SSC_{sk}_PASS"].sum())
+        sf = int(mandal_df[f"SSC_{sk}_FAIL"].sum())
+        sp_pct = round((sp / sa * 100), 1) if sa > 0 else 0.0
+
+        aa = int(mandal_df[f"SA1_{sk}_APP"].sum())
+        ap = int(mandal_df[f"SA1_{sk}_PASS"].sum())
+        af = int(mandal_df[f"SA1_{sk}_FAIL"].sum())
+        ap_pct = round((ap / aa * 100), 1) if aa > 0 else 0.0
+        af_pct = round((af / aa * 100), 1) if aa > 0 else 0.0
+
+        d1_s = int(mandal_df[f"HM_D1_{sk}"].sum()) if f"HM_D1_{sk}" in mandal_df.columns else 0
+        d24_s = int(mandal_df[f"HM_D24_{sk}"].sum()) if f"HM_D24_{sk}" in mandal_df.columns else 0
+        d5_s = int(mandal_df[f"HM_D5_{sk}"].sum()) if f"HM_D5_{sk}" in mandal_df.columns else 0
+
+        _format_cell(r_cells[0], sname, 8.0, True, (20, 25, 35), WD_ALIGN_PARAGRAPH.LEFT, bg_r, 55, 35)
+        r_vals = [
+            f"{sa:,}", f"{sp:,}", f"{sf:,}", f"{sp_pct:.1f}%",
+            f"{aa:,}", f"{ap:,}", f"{af:,}", f"{ap_pct:.1f}%",
+            f"{d1_s:,}", f"{d24_s:,}", f"{d5_s:,}", f"{af_pct:.1f}%"
+        ]
+        for ci, vt in enumerate(r_vals, start=1):
+            cbg = bg_r
+            cfg = (20, 25, 35)
+            if ci in [9, 10, 11]:
+                cbg = "FFF5F5"
+                cfg = (165, 25, 25)
+            elif ci == 12 and af_pct >= 20.0:
+                cbg = "FFE6E6"
+                cfg = (180, 15, 15)
+            _format_cell(r_cells[ci], vt, 7.8, True, cfg, WD_ALIGN_PARAGRAPH.CENTER, cbg, 55, 15)
+
+    # Footer Summary Row
+    f_cells = tbl_s.rows[9].cells
+    c_f_lbl = f_cells[0].merge(f_cells[8])
+    _format_cell(c_f_lbl, "TOTAL DISTRICT BLOOMING STUDENTS (UNIQUE STUDENT HEADCOUNT)  -->", 7.8, True, (15, 30, 65), WD_ALIGN_PARAGRAPH.RIGHT, "E8EEF8", 50, 35)
+    _format_cell(f_cells[9], f"{hm_d1:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
+    _format_cell(f_cells[10], f"{hm_d24_tot:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
+    _format_cell(f_cells[11], f"{hm_d5:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
+    _format_cell(f_cells[12], f"{d_hm_bl:,} Tot", 8.2, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
+
+    for row in tbl_s.rows:
+        for idx_c, w_in in enumerate(w_sub):
+            row.cells[idx_c].width = Inches(w_in)
+
+    # Space for Collector's Review Remarks Box on Page 2
+    p_rem = doc.add_paragraph()
+    p_rem.paragraph_format.space_before = Pt(8)
+    p_rem.paragraph_format.space_after = Pt(2)
+    r_rem = p_rem.add_run("4. KEY ACTION POINTS / COLLECTOR'S STATE REVIEW NOTES:")
+    r_rem.font.name = "Calibri"
+    r_rem.font.size = Pt(9.2)
+    r_rem.bold = True
+    r_rem.font.color.rgb = RGBColor(20, 45, 85)
+
+    tbl_notes = doc.add_table(rows=1, cols=1)
+    tbl_notes.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl_notes.autofit = False
+    _set_table_borders(tbl_notes, "90A4AE")
+    nc = tbl_notes.rows[0].cells[0]
+    nc.width = Inches(7.63)
+    _format_cell(
+        nc,
+        "• Focus Mandals (>25% Blooming): Special monitoring by DyEOs & MEOs with daily afternoon remedial coaching.\n"
+        "• D-1 & D-2 Category Conversion: Subject-wise micro-level practice tests for single/two-subject failed students.\n"
+        "• Weekly Slip Tests & Parent-Teacher Meetings scheduled across all Government & ZP High Schools.",
+        8.5, False, (30, 35, 45), WD_ALIGN_PARAGRAPH.LEFT, "F9FBFD", 80, 80
+    )
+
+    _add_footer_note()
+
+    bio = io.BytesIO()
+    doc.save(bio)
+    return bio.getvalue()
+
+
 class DistrictMandalReviewPDF(FPDF):
     def __init__(self):
         super().__init__(orientation="L", unit="mm", format="A4")
@@ -733,12 +1192,9 @@ class DistrictMandalReviewPDF(FPDF):
         tot_schools = int(mandal_df["SCH_CNT"].sum())
         tot_roll_10 = int(mandal_df["ROLL_10"].sum())
 
-        # ==================== PAGE 1: MANDAL-WISE CONSOLIDATED ABSTRACT ====================
         self.add_page()
         self.draw_header(1, "MANDAL-WISE ACADEMIC PERFORMANCE ABSTRACT (SSC-2026 vs SA-1 2027 & MISSION MARCH STARS)", tot_schools, tot_roll_10)
 
-        # Column widths sum = 281 mm
-        # Sl(9), Mandal(40), Sch(12), SSC[App(14), Pass(14), Fail(13), Pass%(16)], SA1[App(14), Pass(14), Fail(13), Pass%(16)], STARS[Tot(15), Shin(14), Ris(14), Bloom(14), Bloom%(17), HM_Bl%(22)]
         widths = [9, 40, 12, 14, 14, 13, 16, 14, 14, 13, 16, 15, 14, 14, 14, 17, 22]
 
         self.set_xy(8, 23)
@@ -777,7 +1233,7 @@ class DistrictMandalReviewPDF(FPDF):
             self.cell(w, 7.5, h, border=1, align="C", fill=True)
 
         n_rows = len(mandal_df)
-        avail_h = 151.0  # from y=37.5 to y=188.5
+        avail_h = 151.0
         row_h = min(7.4, avail_h / max(n_rows, 1))
         y_curr = 37.5
 
@@ -838,7 +1294,6 @@ class DistrictMandalReviewPDF(FPDF):
 
             y_curr += row_h
 
-        # District Grand Total Row
         d_ssc_a = int(mandal_df["SSC_OV_APP"].sum())
         d_ssc_p = int(mandal_df["SSC_OV_PASS"].sum())
         d_ssc_f = int(mandal_df["SSC_OV_FAIL"].sum())
@@ -875,7 +1330,6 @@ class DistrictMandalReviewPDF(FPDF):
 
         self.draw_footer()
 
-        # ==================== PAGE 2: DISTRICT CATEGORISATION & SUBJECT DIAGNOSTICS ====================
         self.add_page()
         self.draw_header(2, "DISTRICT CONSOLIDATED CATEGORISATION & SUBJECT-WISE DIAGNOSTICS", tot_schools, tot_roll_10)
 
@@ -922,14 +1376,11 @@ class DistrictMandalReviewPDF(FPDF):
         hm_vals = [f"{d_hm_t:,}", f"{hm_a:,}", f"{hm_b:,}", f"{hm_c:,}", f"{hm_d1:,}", f"{hm_d2:,}", f"{hm_d3:,}", f"{hm_d4:,}", f"{hm_d5:,}", f"{d_hm_bl:,}", f"{d_hm_bl_pct:.2f}%"]
         self._draw_stars_strip(51, hm_vals, h_hdr=6.5, h_val=8.0)
 
-        # Unified Subject-wise District Table (SSC-2026 vs SA-1 2027 + D1, D2-D4, D5 Failed/Low-Pass Counts)
         self.set_xy(8, 68.5)
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(20, 45, 85)
         self.cell(281, 6.5, "3. DISTRICT SUBJECT-WISE PERFORMANCE (SSC-2026 vs SA-1 2027) & BLOOMING CATEGORY SUBJECT BREAKDOWN", ln=1)
 
-        # Total width = 281 mm
-        # Subj(53), SSC[App(17), Pass(17), Fail(16), Pass%(18)], SA1[App(17), Pass(17), Fail(16), Pass%(18)], Blooming[D1(24), D2-D4(24), D5(24), Status(20)->let's make D1(23), D2-D4(23), D5(23), Focus(23) = 92 -> 53+68+68+92 = 281]
         s_widths = [53, 17, 17, 16, 18, 17, 17, 16, 18, 23, 23, 23, 23]
 
         self.set_xy(8, 76)
@@ -1023,7 +1474,6 @@ class DistrictMandalReviewPDF(FPDF):
 
             y_sub += sub_row_h
 
-        # Footer summary bar matching exact District D1 / D2-D4 / D5 Student Totals
         self.set_xy(8, y_sub)
         self.set_fill_color(232, 238, 248)
         self.set_text_color(15, 30, 65)
@@ -1076,7 +1526,7 @@ def build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df=None):
 
 
 def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
-    st.subheader("District & School-Wise 2-Page A4 Landscape Review Report Cards")
+    st.subheader("District & School-Wise Review Report Cards")
 
     uploaded_wb = st.file_uploader(
         "Optional: Upload updated REVIEW REPORT (.xlsx) to override repo file",
@@ -1144,15 +1594,28 @@ def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
 
         # ==================== COLLECTOR STATE REVIEW: DISTRICT MANDAL-WISE 2-PAGE CARD ====================
         st.markdown("#### 0. Collector State Review: District Mandal-wise Consolidated Review Card (2 Pages)")
-        dist_pdf = DistrictMandalReviewPDF()
-        dist_pdf.build_district_report(merged_df)
-        st.download_button(
-            label="Download West Godavari District Mandal-wise Review Card (2 Pages A4 Landscape)",
-            data=bytes(dist_pdf.output()),
-            file_name="West_Godavari_District_Mandal_Wise_Review_Card_2Pages.pdf",
-            mime="application/pdf",
-            type="primary",
-        )
+        dc1, dc2 = st.columns(2)
+
+        with dc1:
+            word_bytes = generate_district_mandal_word_portrait(merged_df)
+            st.download_button(
+                label="Download Word Document (.docx - A4 Portrait, 2 Pages)",
+                data=word_bytes,
+                file_name="West_Godavari_District_Mandal_Wise_Review_Card_A4_Portrait.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                type="primary",
+            )
+
+        with dc2:
+            dist_pdf = DistrictMandalReviewPDF()
+            dist_pdf.build_district_report(merged_df)
+            st.download_button(
+                label="Download PDF (A4 Landscape, 2 Pages)",
+                data=bytes(dist_pdf.output()),
+                file_name="West_Godavari_District_Mandal_Wise_Review_Card_2Pages.pdf",
+                mime="application/pdf",
+            )
+
         st.divider()
 
         f1, f2 = st.columns(2)
