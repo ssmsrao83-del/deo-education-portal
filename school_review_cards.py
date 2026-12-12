@@ -610,7 +610,6 @@ class SchoolLandscapePDF(FPDF):
             ("S7", "Sanskrit / Composite"),
         ]
 
-        # Footer total matches the exact student count from Table 2 above (hm_d1, hm_d2+hm_d3+hm_d4, hm_d5)
         tables_spec = [
             (8, "1. D-1 (1 SUBJECT FAILED)", "HM_D1", "Failed", (28, 75, 140), (242, 247, 255), "TOTAL D-1 STUDENTS", hm_d1),
             (103, "2. D-2 TO D-4 (2+ SUBJECTS FAILED)", "HM_D24", "Failed", (175, 35, 35), (255, 243, 243), "TOTAL D-2 TO D-4 STUDENTS", hm_d24_students),
@@ -663,6 +662,383 @@ class SchoolLandscapePDF(FPDF):
         self.draw_footer(row)
 
 
+# ==================== NEW: DISTRICT MANDAL-WISE 2-PAGE REVIEW CARD PDF ====================
+class DistrictMandalReviewPDF(FPDF):
+    def __init__(self):
+        super().__init__(orientation="L", unit="mm", format="A4")
+        self.set_auto_page_break(auto=False)
+
+    def draw_header(self, page_num, subtitle_text, tot_schools, tot_roll_10):
+        self.set_fill_color(18, 42, 82)
+        self.rect(8, 6, 281, 15, "F")
+
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 11.5)
+        self.set_xy(11, 7.8)
+        self.cell(210, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
+
+        self.set_font("Helvetica", "B", 9.8)
+        self.set_xy(210, 7.8)
+        self.cell(76, 5.5, f"STATE REVIEW BRIEF | PAGE {page_num}/2", align="R")
+
+        self.set_font("Helvetica", "B", 9)
+        self.set_text_color(220, 235, 255)
+        self.set_xy(11, 14)
+        self.cell(185, 5, subtitle_text, ln=0)
+        self.cell(91, 5, f"Total High Schools: {tot_schools}   |   Present Class X Roll: {tot_roll_10:,}", align="R")
+
+    def draw_footer(self):
+        self.set_draw_color(190, 200, 215)
+        self.line(8, 199.5, 289, 199.5)
+        self.set_font("Helvetica", "I", 8)
+        self.set_text_color(90, 100, 115)
+        self.set_xy(8, 201)
+        self.cell(180, 4.5, "O/o District Educational Officer, West Godavari District, Bhimavaram", align="L")
+        self.cell(101, 4.5, "District Collector's State Review Meeting - Mission March SSC 2027", align="R")
+
+    def _draw_stars_strip(self, y_top, vals_list, h_hdr=6.8, h_val=8.2):
+        b_widths = [25, 23, 23, 23, 25, 25, 25, 25, 25, 31, 31]
+        b_headers = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1 Fail)", "D-2 (2 Fail)", "D-3 (3 Fail)", "D-4 (4+ Fail)", "D-5 (35-44%)", "Blooming Total", "Blooming %"]
+        self.set_xy(8, y_top)
+        self.set_fill_color(30, 55, 95)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 8)
+        for w, h in zip(b_widths, b_headers):
+            self.cell(w, h_hdr, h, border=1, align="C", fill=True)
+
+        self.set_xy(8, y_top + h_hdr)
+        self.set_font("Helvetica", "B", 10.2)
+        for idx_b, (w, v) in enumerate(zip(b_widths, vals_list)):
+            if idx_b >= 4:
+                self.set_fill_color(255, 242, 242)
+                self.set_text_color(170, 20, 20)
+            else:
+                self.set_fill_color(248, 251, 255)
+                self.set_text_color(20, 30, 50)
+            self.cell(w, h_val, v, border=1, align="C", fill=True)
+
+    def build_district_report(self, merged_df):
+        valid_df = merged_df.copy()
+        valid_df["MANDAL_CLEAN"] = valid_df["MANDAL"].fillna("-").astype(str).str.strip().str.upper()
+        valid_df = valid_df[~valid_df["MANDAL_CLEAN"].isin(["", "-", "NAN", "NONE"])].copy()
+
+        sum_cols = [c for c in valid_df.columns if c not in [
+            "UDISE", "SCHOOL_NAME", "MANDAL", "MANDAL_CLEAN", "DIVISION", "MGT", "SSC_CODE", "DISTRICT"
+        ] and not c.endswith("_PCT")]
+
+        mandal_grp = valid_df.groupby("MANDAL_CLEAN", as_index=False)[sum_cols].sum()
+        sch_cnt_df = valid_df.groupby("MANDAL_CLEAN", as_index=False)["UDISE"].nunique().rename(columns={"UDISE": "SCH_CNT"})
+        mandal_df = pd.merge(sch_cnt_df, mandal_grp, on="MANDAL_CLEAN").sort_values("MANDAL_CLEAN").reset_index(drop=True)
+
+        tot_schools = int(mandal_df["SCH_CNT"].sum())
+        tot_roll_10 = int(mandal_df["ROLL_10"].sum())
+
+        # ==================== PAGE 1: MANDAL-WISE CONSOLIDATED ABSTRACT ====================
+        self.add_page()
+        self.draw_header(1, "MANDAL-WISE ACADEMIC PERFORMANCE ABSTRACT (SSC-2026 vs SA-1 2027 & MISSION MARCH STARS)", tot_schools, tot_roll_10)
+
+        # Column widths sum = 281 mm
+        # Sl(9), Mandal(40), Sch(12), SSC[App(14), Pass(14), Fail(13), Pass%(16)], SA1[App(14), Pass(14), Fail(13), Pass%(16)], STARS[Tot(15), Shin(14), Ris(14), Bloom(14), Bloom%(17), HM_Bl%(22)]
+        widths = [9, 40, 12, 14, 14, 13, 16, 14, 14, 13, 16, 15, 14, 14, 14, 17, 22]
+
+        self.set_xy(8, 23)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 8.5)
+
+        self.set_fill_color(20, 45, 85)
+        self.cell(sum(widths[0:3]), 7, "MANDAL PROFILE", border=1, align="C", fill=True)
+
+        self.set_fill_color(28, 80, 145)
+        self.cell(sum(widths[3:7]), 7, "SSC PUBLIC EXAM - 2026", border=1, align="C", fill=True)
+
+        self.set_fill_color(170, 68, 20)
+        self.cell(sum(widths[7:11]), 7, "PRESENT CLASS X SA-1 (2026-27)", border=1, align="C", fill=True)
+
+        self.set_fill_color(22, 105, 58)
+        self.cell(sum(widths[11:17]), 7, "MISSION MARCH SSC 2027 - STARS CATEGORISATION", border=1, align="C", fill=True)
+
+        headers = [
+            "Sl", "Mandal Name", "Sch",
+            "App", "Pass", "Fail", "Pass %",
+            "App", "Pass", "Fail", "Pass %",
+            "Total", "Shining", "Rising", "Bloom", "State Bl%", "HM SA1 Bl%"
+        ]
+        self.set_xy(8, 30)
+        self.set_font("Helvetica", "B", 7.8)
+        for idx_h, (w, h) in enumerate(zip(widths, headers)):
+            if idx_h < 3:
+                self.set_fill_color(32, 60, 105)
+            elif idx_h < 7:
+                self.set_fill_color(40, 98, 170)
+            elif idx_h < 11:
+                self.set_fill_color(190, 82, 30)
+            else:
+                self.set_fill_color(30, 125, 70)
+            self.cell(w, 7.5, h, border=1, align="C", fill=True)
+
+        n_rows = len(mandal_df)
+        avail_h = 151.0  # from y=37.5 to y=188.5
+        row_h = min(7.4, avail_h / max(n_rows, 1))
+        y_curr = 37.5
+
+        for idx_m, r in mandal_df.iterrows():
+            ssc_a = int(r["SSC_OV_APP"])
+            ssc_p = int(r["SSC_OV_PASS"])
+            ssc_f = int(r["SSC_OV_FAIL"])
+            ssc_ppct = round((ssc_p / ssc_a * 100), 1) if ssc_a > 0 else 0.0
+
+            sa1_a = int(r["SA1_OV_APP"])
+            sa1_p = int(r["SA1_OV_PASS"])
+            sa1_f = int(r["SA1_OV_FAIL"])
+            sa1_ppct = round((sa1_p / sa1_a * 100), 1) if sa1_a > 0 else 0.0
+
+            st_t = int(r["STARS_TOTAL"])
+            st_sh = int(r["SHINING_CNT"])
+            st_ri = int(r["RISING_CNT"])
+            st_bl = int(r["BLOOMING_CNT"])
+            st_bl_pct = round((st_bl / st_t * 100), 1) if st_t > 0 else 0.0
+
+            hm_t = int(r.get("HM_TOTAL", 0))
+            hm_bl = int(r.get("HM_BLOOMING", 0))
+            hm_bl_pct = round((hm_bl / hm_t * 100), 1) if hm_t > 0 else 0.0
+
+            bg = (255, 255, 255) if idx_m % 2 == 0 else (245, 248, 253)
+            self.set_xy(8, y_curr)
+            self.set_font("Helvetica", "B", 7.8)
+
+            vals = [
+                f"{idx_m + 1}",
+                f" {r['MANDAL_CLEAN'][:22]}",
+                f"{int(r['SCH_CNT'])}",
+                f"{ssc_a}", f"{ssc_p}", f"{ssc_f}", f"{ssc_ppct:.1f}%",
+                f"{sa1_a}", f"{sa1_p}", f"{sa1_f}", f"{sa1_ppct:.1f}%",
+                f"{st_t}", f"{st_sh}", f"{st_ri}", f"{st_bl}", f"{st_bl_pct:.1f}%",
+                f"{hm_bl_pct:.1f}%" if hm_t > 0 else "-"
+            ]
+
+            for c_i, (w, v) in enumerate(zip(widths, vals)):
+                self.set_fill_color(*bg)
+                self.set_text_color(20, 25, 35)
+                if c_i in [6, 10]:
+                    pct_val = ssc_ppct if c_i == 6 else sa1_ppct
+                    if pct_val < 75.0:
+                        self.set_fill_color(255, 232, 232)
+                        self.set_text_color(175, 20, 20)
+                    elif pct_val >= 90.0:
+                        self.set_fill_color(232, 250, 238)
+                        self.set_text_color(15, 115, 50)
+                elif c_i in [15, 16] and v != "-":
+                    b_val = st_bl_pct if c_i == 15 else hm_bl_pct
+                    if b_val >= 25.0:
+                        self.set_fill_color(255, 235, 235)
+                        self.set_text_color(175, 20, 20)
+
+                align_c = "L" if c_i == 1 else "C"
+                self.cell(w, row_h, v, border=1, align=align_c, fill=True)
+
+            y_curr += row_h
+
+        # District Grand Total Row
+        d_ssc_a = int(mandal_df["SSC_OV_APP"].sum())
+        d_ssc_p = int(mandal_df["SSC_OV_PASS"].sum())
+        d_ssc_f = int(mandal_df["SSC_OV_FAIL"].sum())
+        d_ssc_ppct = round((d_ssc_p / d_ssc_a * 100), 2) if d_ssc_a > 0 else 0.0
+
+        d_sa1_a = int(mandal_df["SA1_OV_APP"].sum())
+        d_sa1_p = int(mandal_df["SA1_OV_PASS"].sum())
+        d_sa1_f = int(mandal_df["SA1_OV_FAIL"].sum())
+        d_sa1_ppct = round((d_sa1_p / d_sa1_a * 100), 2) if d_sa1_a > 0 else 0.0
+
+        d_st_t = int(mandal_df["STARS_TOTAL"].sum())
+        d_st_sh = int(mandal_df["SHINING_CNT"].sum())
+        d_st_ri = int(mandal_df["RISING_CNT"].sum())
+        d_st_bl = int(mandal_df["BLOOMING_CNT"].sum())
+        d_st_bl_pct = round((d_st_bl / d_st_t * 100), 2) if d_st_t > 0 else 0.0
+
+        d_hm_t = int(mandal_df["HM_TOTAL"].sum()) if "HM_TOTAL" in mandal_df.columns else 0
+        d_hm_bl = int(mandal_df["HM_BLOOMING"].sum()) if "HM_BLOOMING" in mandal_df.columns else 0
+        d_hm_bl_pct = round((d_hm_bl / d_hm_t * 100), 2) if d_hm_t > 0 else 0.0
+
+        self.set_xy(8, y_curr)
+        self.set_fill_color(20, 45, 85)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 8.2)
+        tot_vals = [
+            "", " DISTRICT TOTAL", f"{tot_schools}",
+            f"{d_ssc_a}", f"{d_ssc_p}", f"{d_ssc_f}", f"{d_ssc_ppct:.1f}%",
+            f"{d_sa1_a}", f"{d_sa1_p}", f"{d_sa1_f}", f"{d_sa1_ppct:.1f}%",
+            f"{d_st_t}", f"{d_st_sh}", f"{d_st_ri}", f"{d_st_bl}", f"{d_st_bl_pct:.1f}%",
+            f"{d_hm_bl_pct:.1f}%" if d_hm_t > 0 else "-"
+        ]
+        for c_i, (w, v) in enumerate(zip(widths, tot_vals)):
+            self.cell(w, 8.2, v, border=1, align="L" if c_i == 1 else "C", fill=True)
+
+        self.draw_footer()
+
+        # ==================== PAGE 2: DISTRICT CATEGORISATION & SUBJECT DIAGNOSTICS ====================
+        self.add_page()
+        self.draw_header(2, "DISTRICT CONSOLIDATED CATEGORISATION & SUBJECT-WISE DIAGNOSTICS", tot_schools, tot_roll_10)
+
+        gr_a = int(mandal_df["GRADE_A"].sum())
+        gr_b = int(mandal_df["GRADE_B"].sum())
+        gr_c = int(mandal_df["GRADE_C"].sum())
+        d1 = int(mandal_df["D1"].sum())
+        d2 = int(mandal_df["D2"].sum())
+        d3 = int(mandal_df["D3"].sum())
+        d4 = int(mandal_df["D4"].sum())
+        d5 = int(mandal_df["D5"].sum())
+
+        self.set_xy(8, 22.5)
+        self.set_font("Helvetica", "B", 9.2)
+        self.set_text_color(20, 45, 85)
+        self.cell(160, 5.5, "1. DISTRICT STUDENT CATEGORISATION (AS PER STATE DATA)", ln=0)
+        self.set_font("Helvetica", "B", 8.5)
+        self.set_text_color(15, 105, 45)
+        self.cell(121, 5.5, f"Shining: {d_st_sh:,}   |   Rising: {d_st_ri:,}   |   Blooming: {d_st_bl:,} ({d_st_bl_pct:.2f}%)", align="R", ln=1)
+
+        state_vals = [f"{d_st_t:,}", f"{gr_a:,}", f"{gr_b:,}", f"{gr_c:,}", f"{d1:,}", f"{d2:,}", f"{d3:,}", f"{d4:,}", f"{d5:,}", f"{d_st_bl:,}", f"{d_st_bl_pct:.2f}%"]
+        self._draw_stars_strip(28.5, state_vals, h_hdr=6.5, h_val=8.0)
+
+        hm_sh = int(mandal_df["HM_SHINING"].sum()) if "HM_SHINING" in mandal_df.columns else 0
+        hm_ri = int(mandal_df["HM_RISING"].sum()) if "HM_RISING" in mandal_df.columns else 0
+        hm_a = int(mandal_df["HM_A"].sum()) if "HM_A" in mandal_df.columns else 0
+        hm_b = int(mandal_df["HM_B"].sum()) if "HM_B" in mandal_df.columns else 0
+        hm_c = int(mandal_df["HM_C"].sum()) if "HM_C" in mandal_df.columns else 0
+        hm_d1 = int(mandal_df["HM_D1"].sum()) if "HM_D1" in mandal_df.columns else 0
+        hm_d2 = int(mandal_df["HM_D2"].sum()) if "HM_D2" in mandal_df.columns else 0
+        hm_d3 = int(mandal_df["HM_D3"].sum()) if "HM_D3" in mandal_df.columns else 0
+        hm_d4 = int(mandal_df["HM_D4"].sum()) if "HM_D4" in mandal_df.columns else 0
+        hm_d5 = int(mandal_df["HM_D5"].sum()) if "HM_D5" in mandal_df.columns else 0
+        hm_d24_tot = hm_d2 + hm_d3 + hm_d4
+
+        self.set_xy(8, 45)
+        self.set_font("Helvetica", "B", 9.2)
+        self.set_text_color(155, 55, 10)
+        self.cell(165, 5.5, "2. DISTRICT STUDENT CATEGORISATION (AS PER HMs SUBMITTED SA-1 MARKS)", ln=0)
+        self.set_font("Helvetica", "B", 8.5)
+        self.set_text_color(170, 25, 25)
+        self.cell(116, 5.5, f"Shining: {hm_sh:,}   |   Rising: {hm_ri:,}   |   Blooming: {d_hm_bl:,} ({d_hm_bl_pct:.2f}%)", align="R", ln=1)
+
+        hm_vals = [f"{d_hm_t:,}", f"{hm_a:,}", f"{hm_b:,}", f"{hm_c:,}", f"{hm_d1:,}", f"{hm_d2:,}", f"{hm_d3:,}", f"{hm_d4:,}", f"{hm_d5:,}", f"{d_hm_bl:,}", f"{d_hm_bl_pct:.2f}%"]
+        self._draw_stars_strip(51, hm_vals, h_hdr=6.5, h_val=8.0)
+
+        # Unified Subject-wise District Table (SSC-2026 vs SA-1 2027 + D1, D2-D4, D5 Failed/Low-Pass Counts)
+        self.set_xy(8, 68.5)
+        self.set_font("Helvetica", "B", 10)
+        self.set_text_color(20, 45, 85)
+        self.cell(281, 6.5, "3. DISTRICT SUBJECT-WISE PERFORMANCE (SSC-2026 vs SA-1 2027) & BLOOMING CATEGORY SUBJECT BREAKDOWN", ln=1)
+
+        # Total width = 281 mm
+        # Subj(53), SSC[App(17), Pass(17), Fail(16), Pass%(18)], SA1[App(17), Pass(17), Fail(16), Pass%(18)], Blooming[D1(24), D2-D4(24), D5(24), Status(20)->let's make D1(23), D2-D4(23), D5(23), Focus(23) = 92 -> 53+68+68+92 = 281]
+        s_widths = [53, 17, 17, 16, 18, 17, 17, 16, 18, 23, 23, 23, 23]
+
+        self.set_xy(8, 76)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 8.8)
+
+        self.set_fill_color(20, 45, 85)
+        self.cell(s_widths[0], 7.5, "SUBJECT", border="LTR", align="C", fill=True)
+
+        self.set_fill_color(28, 80, 145)
+        self.cell(sum(s_widths[1:5]), 7.5, "SSC PUBLIC EXAM - 2026", border=1, align="C", fill=True)
+
+        self.set_fill_color(170, 68, 20)
+        self.cell(sum(s_widths[5:9]), 7.5, "SA-1 EXAM (2026-27)", border=1, align="C", fill=True)
+
+        self.set_fill_color(155, 30, 30)
+        self.cell(sum(s_widths[9:13]), 7.5, "SA-1 BLOOMING SUBJECT BREAKDOWN", border=1, align="C", fill=True)
+
+        s_headers = [
+            "", "App", "Pass", "Fail", "Pass %",
+            "App", "Pass", "Fail", "Pass %",
+            "D-1 (1 Fail)", "D-2 to D-4", "D-5 (35-44%)", "SA-1 Fail %"
+        ]
+        self.set_xy(8, 83.5)
+        self.set_font("Helvetica", "B", 8.2)
+        for idx_h, (w, h) in enumerate(zip(s_widths, s_headers)):
+            if idx_h == 0:
+                self.set_fill_color(20, 45, 85)
+                brd = "LBR"
+            elif idx_h < 5:
+                self.set_fill_color(40, 98, 170)
+                brd = 1
+            elif idx_h < 9:
+                self.set_fill_color(190, 82, 30)
+                brd = 1
+            else:
+                self.set_fill_color(180, 45, 45)
+                brd = 1
+            self.cell(w, 7.5, h, border=brd, align="C", fill=True)
+
+        subjects = [
+            ("S1", "1st Language (Telugu)"),
+            ("S2", "2nd Language (Hindi)"),
+            ("S3", "English"),
+            ("S4", "Mathematics"),
+            ("S5", "General Science"),
+            ("S6", "Social Studies"),
+            ("S7", "Sanskrit / Composite"),
+        ]
+
+        y_sub = 91.0
+        sub_row_h = 12.2
+        for idx_s, (sk, sname) in enumerate(subjects):
+            sa = int(mandal_df[f"SSC_{sk}_APP"].sum())
+            sp = int(mandal_df[f"SSC_{sk}_PASS"].sum())
+            sf = int(mandal_df[f"SSC_{sk}_FAIL"].sum())
+            sp_pct = round((sp / sa * 100), 1) if sa > 0 else 0.0
+
+            aa = int(mandal_df[f"SA1_{sk}_APP"].sum())
+            ap = int(mandal_df[f"SA1_{sk}_PASS"].sum())
+            af = int(mandal_df[f"SA1_{sk}_FAIL"].sum())
+            ap_pct = round((ap / aa * 100), 1) if aa > 0 else 0.0
+            af_pct = round((af / aa * 100), 1) if aa > 0 else 0.0
+
+            d1_s = int(mandal_df[f"HM_D1_{sk}"].sum()) if f"HM_D1_{sk}" in mandal_df.columns else 0
+            d24_s = int(mandal_df[f"HM_D24_{sk}"].sum()) if f"HM_D24_{sk}" in mandal_df.columns else 0
+            d5_s = int(mandal_df[f"HM_D5_{sk}"].sum()) if f"HM_D5_{sk}" in mandal_df.columns else 0
+
+            bg = (255, 255, 255) if idx_s % 2 == 0 else (246, 249, 254)
+            self.set_xy(8, y_sub)
+            self.set_font("Helvetica", "B", 9.2)
+            self.set_fill_color(*bg)
+            self.set_text_color(20, 25, 35)
+            self.cell(s_widths[0], sub_row_h, f"  {sname}", border=1, align="L", fill=True)
+
+            row_vals = [
+                f"{sa:,}", f"{sp:,}", f"{sf:,}", f"{sp_pct:.1f}%",
+                f"{aa:,}", f"{ap:,}", f"{af:,}", f"{ap_pct:.1f}%",
+                f"{d1_s:,}", f"{d24_s:,}", f"{d5_s:,}", f"{af_pct:.1f}%"
+            ]
+            for c_i, (w, v) in enumerate(zip(s_widths[1:], row_vals)):
+                self.set_fill_color(*bg)
+                self.set_text_color(20, 25, 35)
+                if c_i in [8, 9, 10]:
+                    self.set_fill_color(255, 245, 245)
+                    self.set_text_color(165, 25, 25)
+                elif c_i == 11 and af_pct >= 20.0:
+                    self.set_fill_color(255, 230, 230)
+                    self.set_text_color(180, 15, 15)
+                self.cell(w, sub_row_h, v, border=1, align="C", fill=True)
+
+            y_sub += sub_row_h
+
+        # Footer summary bar matching exact District D1 / D2-D4 / D5 Student Totals
+        self.set_xy(8, y_sub)
+        self.set_fill_color(232, 238, 248)
+        self.set_text_color(15, 30, 65)
+        self.set_font("Helvetica", "B", 8.8)
+        self.cell(sum(s_widths[0:9]), 9.5, "  TOTAL DISTRICT BLOOMING STUDENTS (UNIQUE STUDENT HEADCOUNT)  -->", border=1, align="R", fill=True)
+        self.set_text_color(170, 20, 20)
+        self.set_font("Helvetica", "B", 9.8)
+        self.cell(s_widths[9], 9.5, f"{hm_d1:,}", border=1, align="C", fill=True)
+        self.cell(s_widths[10], 9.5, f"{hm_d24_tot:,}", border=1, align="C", fill=True)
+        self.cell(s_widths[11], 9.5, f"{hm_d5:,}", border=1, align="C", fill=True)
+        self.cell(s_widths[12], 9.5, f"{d_hm_bl:,} Tot", border=1, align="C", fill=True)
+
+        self.draw_footer()
+
+
 def build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df=None):
     merged = pd.merge(stars_df, sa1_df, on="UDISE", how="outer", suffixes=("", "_SA1"))
     merged = pd.merge(merged, ssc_df, on="UDISE", how="outer", suffixes=("", "_SSC"))
@@ -700,7 +1076,7 @@ def build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df=None):
 
 
 def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
-    st.subheader("School-Wise 2-Page A4 Landscape Review Report Cards")
+    st.subheader("District & School-Wise 2-Page A4 Landscape Review Report Cards")
 
     uploaded_wb = st.file_uploader(
         "Optional: Upload updated REVIEW REPORT (.xlsx) to override repo file",
@@ -764,7 +1140,20 @@ def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
         ssc_df = _read_multiheader_sheet(ssc_raw, mode="SSC")
         merged_df = build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df)
 
-        st.success(f"Loaded {len(merged_df)} Schools from '{s1_name}', '{s2_name}', '{s3_name}' & '{s4_name}'.")
+        st.success(f"Loaded {len(merged_df)} Schools across {merged_df['MANDAL'].nunique()} Mandals.")
+
+        # ==================== COLLECTOR STATE REVIEW: DISTRICT MANDAL-WISE 2-PAGE CARD ====================
+        st.markdown("#### 0. Collector State Review: District Mandal-wise Consolidated Review Card (2 Pages)")
+        dist_pdf = DistrictMandalReviewPDF()
+        dist_pdf.build_district_report(merged_df)
+        st.download_button(
+            label="Download West Godavari District Mandal-wise Review Card (2 Pages A4 Landscape)",
+            data=bytes(dist_pdf.output()),
+            file_name="West_Godavari_District_Mandal_Wise_Review_Card_2Pages.pdf",
+            mime="application/pdf",
+            type="primary",
+        )
+        st.divider()
 
         f1, f2 = st.columns(2)
         with f1:
