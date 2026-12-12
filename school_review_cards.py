@@ -7,7 +7,7 @@ from fpdf import FPDF
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
@@ -336,6 +336,7 @@ def _read_sa1_marks_sheet(raw_df):
     return pd.DataFrame(out_rows) if out_rows else pd.DataFrame(columns=empty_cols)
 
 
+# ==================== SCHOOL-WISE 2-PAGE A4 LANDSCAPE PDF ====================
 class SchoolLandscapePDF(FPDF):
     def __init__(self):
         super().__init__(orientation="L", unit="mm", format="A4")
@@ -666,13 +667,13 @@ class SchoolLandscapePDF(FPDF):
         self.draw_footer(row)
 
 
-# ==================== WORD (.DOCX) A4 PORTRAIT DISTRICT MANDAL REVIEW CARD ====================
+# ==================== WORD (.DOCX) A4 PORTRAIT FULL-PAGE DISTRICT MANDAL REVIEW CARD ====================
 def _set_cell_bg(cell, hex_color):
     shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>')
     cell._tc.get_or_add_tcPr().append(shading)
 
 
-def _set_cell_margins(cell, top=35, bottom=35, left=35, right=35):
+def _set_cell_margins(cell, top=25, bottom=25, left=25, right=25):
     tcPr = cell._tc.get_or_add_tcPr()
     tcMar = OxmlElement('w:tcMar')
     for m, val in [('top', top), ('bottom', bottom), ('left', left), ('right', right)]:
@@ -683,8 +684,18 @@ def _set_cell_margins(cell, top=35, bottom=35, left=35, right=35):
     tcPr.append(tcMar)
 
 
-def _set_table_borders(table, border_color="B0BEC5"):
+def _set_cell_exact_width(cell, width_inches):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcW = OxmlElement('w:tcW')
+    tcW.set(qn('w:w'), str(int(width_inches * 1440)))
+    tcW.set(qn('w:type'), 'dxa')
+    tcPr.append(tcW)
+
+
+def _force_full_table_layout(table, total_width_in, col_widths_in, border_color="78909C"):
     tblPr = table._tbl.tblPr
+    tblW = parse_xml(f'<w:tblW {nsdecls("w")} w:w="{int(total_width_in * 1440)}" w:type="dxa"/>')
+    tblLayout = parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>')
     borders = parse_xml(f'''
         <w:tblBorders {nsdecls("w")}>
             <w:top w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>
@@ -695,10 +706,20 @@ def _set_table_borders(table, border_color="B0BEC5"):
             <w:insideV w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>
         </w:tblBorders>
     ''')
+    tblPr.append(tblW)
+    tblPr.append(tblLayout)
     tblPr.append(borders)
 
+    tblGrid = table._tbl.tblGrid
+    for gridCol in list(tblGrid):
+        tblGrid.remove(gridCol)
+    for w_in in col_widths_in:
+        gc = OxmlElement('w:gridCol')
+        gc.set(qn('w:w'), str(int(w_in * 1440)))
+        tblGrid.append(gc)
 
-def _format_cell(cell, text, font_size=7.5, bold=True, color_rgb=(20, 25, 35), align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex=None, pad_v=30, pad_h=25):
+
+def _format_cell(cell, text, font_size=8.0, bold=True, color_rgb=(20, 25, 35), align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex=None, pad_v=20, pad_h=20):
     cell.text = ""
     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
     _set_cell_margins(cell, top=pad_v, bottom=pad_v, left=pad_h, right=pad_h)
@@ -734,40 +755,46 @@ def generate_district_mandal_word_portrait(merged_df):
 
     doc = Document()
 
-    # Strict A4 Portrait Setup (8.27 x 11.69 inches) with narrow 0.32 in margins -> usable width = 7.63 in
+    USABLE_W = 7.77
     sec = doc.sections[0]
     sec.page_width = Inches(8.27)
     sec.page_height = Inches(11.69)
-    sec.top_margin = Inches(0.32)
-    sec.bottom_margin = Inches(0.30)
-    sec.left_margin = Inches(0.32)
-    sec.right_margin = Inches(0.32)
+    sec.top_margin = Inches(0.25)
+    sec.bottom_margin = Inches(0.25)
+    sec.left_margin = Inches(0.25)
+    sec.right_margin = Inches(0.25)
 
     def _add_banner(page_no, subtitle):
+        w_ban = [5.37, 2.40]
         tbl_h = doc.add_table(rows=1, cols=2)
         tbl_h.alignment = WD_TABLE_ALIGNMENT.CENTER
         tbl_h.autofit = False
-        tbl_h.columns[0].width = Inches(5.33)
-        tbl_h.columns[1].width = Inches(2.30)
+        _force_full_table_layout(tbl_h, USABLE_W, w_ban, border_color="142D55")
+        tbl_h.rows[0].height = Inches(0.55)
+        tbl_h.rows[0].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
 
         c0, c1 = tbl_h.rows[0].cells[0], tbl_h.rows[0].cells[1]
+        _set_cell_exact_width(c0, w_ban[0])
+        _set_cell_exact_width(c1, w_ban[1])
         _set_cell_bg(c0, "142D55")
         _set_cell_bg(c1, "142D55")
-        _set_cell_margins(c0, top=60, bottom=60, left=90, right=40)
-        _set_cell_margins(c1, top=60, bottom=60, left=40, right=90)
+        _set_cell_margins(c0, top=50, bottom=50, left=90, right=40)
+        _set_cell_margins(c1, top=50, bottom=50, left=40, right=90)
+        c0.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        c1.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
         p0 = c0.paragraphs[0]
         p0.paragraph_format.space_before = Pt(0)
         p0.paragraph_format.space_after = Pt(1)
         r0 = p0.add_run("SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT\n")
         r0.font.name = "Calibri"
-        r0.font.size = Pt(10.5)
+        r0.font.size = Pt(11)
         r0.bold = True
         r0.font.color.rgb = RGBColor(255, 255, 255)
 
         r0_sub = p0.add_run(subtitle)
         r0_sub.font.name = "Calibri"
-        r0_sub.font.size = Pt(8.2)
+        r0_sub.font.size = Pt(8.5)
         r0_sub.bold = True
         r0_sub.font.color.rgb = RGBColor(220, 235, 255)
 
@@ -777,61 +804,69 @@ def generate_district_mandal_word_portrait(merged_df):
         p1.paragraph_format.space_after = Pt(1)
         r1 = p1.add_run(f"STATE REVIEW BRIEF | PAGE {page_no}/2\n")
         r1.font.name = "Calibri"
-        r1.font.size = Pt(9.2)
+        r1.font.size = Pt(9.5)
         r1.bold = True
         r1.font.color.rgb = RGBColor(255, 230, 150)
 
         r1_sub = p1.add_run(f"High Schools: {tot_schools} | Class X Roll: {tot_roll_10:,}")
         r1_sub.font.name = "Calibri"
-        r1_sub.font.size = Pt(8.2)
+        r1_sub.font.size = Pt(8.5)
         r1_sub.bold = True
         r1_sub.font.color.rgb = RGBColor(235, 242, 255)
 
     def _add_footer_note():
         p_f = doc.add_paragraph()
         p_f.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        p_f.paragraph_format.space_before = Pt(3)
+        p_f.paragraph_format.space_before = Pt(4)
         p_f.paragraph_format.space_after = Pt(0)
         rf = p_f.add_run("O/o District Educational Officer, West Godavari, Bhimavaram  |  District Collector's State Review - Mission March SSC 2027")
         rf.font.name = "Calibri"
-        rf.font.size = Pt(7.5)
+        rf.font.size = Pt(8.0)
         rf.italic = True
-        rf.font.color.rgb = RGBColor(90, 100, 115)
+        rf.font.color.rgb = RGBColor(80, 90, 105)
 
-    # ==================== PAGE 1: MANDAL-WISE CONSOLIDATED ABSTRACT ====================
+    # ==================== PAGE 1: FULL-PAGE MANDAL-WISE CONSOLIDATED ABSTRACT ====================
     _add_banner(1, "MANDAL-WISE PERFORMANCE ABSTRACT (SSC-2026 vs SA-1 2027 & MISSION MARCH STARS)")
 
     p_gap = doc.add_paragraph()
     p_gap.paragraph_format.space_before = Pt(2)
     p_gap.paragraph_format.space_after = Pt(2)
 
-    # 17 Columns summing to 7.63 inches
     col_widths_p1 = [
-        0.24, 1.15, 0.30,                # Sl, Mandal, Sch (1.69)
-        0.38, 0.38, 0.34, 0.44,          # SSC: App, Pass, Fail, Pass% (1.54)
-        0.38, 0.38, 0.34, 0.44,          # SA1: App, Pass, Fail, Pass% (1.54)
-        0.42, 0.40, 0.40, 0.40, 0.56, 0.68  # STARS: Tot, Shin, Ris, Bloom, State Bl%, HM SA1 Bl% (2.86) -> Total = 7.63 in
+        0.24, 1.21, 0.30,
+        0.39, 0.39, 0.35, 0.45,
+        0.39, 0.39, 0.35, 0.45,
+        0.43, 0.41, 0.41, 0.41, 0.56, 0.64
     ]
 
     n_mandals = len(mandal_df)
     tbl1 = doc.add_table(rows=n_mandals + 3, cols=17)
     tbl1.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl1.autofit = False
-    _set_table_borders(tbl1, "90A4AE")
+    _force_full_table_layout(tbl1, USABLE_W, col_widths_p1, border_color="78909C")
 
-    # Row 0: Group Headers
+    hdr0_h = 0.34
+    hdr1_h = 0.34
+    tot_h = 0.38
+    avail_data_h = 10.12 - (hdr0_h + hdr1_h + tot_h)
+    data_row_h = max(0.32, min(0.46, avail_data_h / max(n_mandals, 1)))
+
+    tbl1.rows[0].height = Inches(hdr0_h)
+    tbl1.rows[0].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+    tbl1.rows[1].height = Inches(hdr1_h)
+    tbl1.rows[1].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+
     r0_cells = tbl1.rows[0].cells
     c_prof = r0_cells[0].merge(r0_cells[2])
     c_ssc = r0_cells[3].merge(r0_cells[6])
     c_sa1 = r0_cells[7].merge(r0_cells[10])
     c_stars = r0_cells[11].merge(r0_cells[16])
 
-    _format_cell(c_prof, "MANDAL PROFILE", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 35, 20)
-    _format_cell(c_ssc, "SSC PUBLIC EXAM - 2026", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 35, 20)
-    _format_cell(c_sa1, "PRESENT CLASS X SA-1 (2026-27)", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 35, 20)
-    _format_cell(c_stars, "MISSION MARCH SSC 2027 - STARS", 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "16693A", 35, 20)
+    _format_cell(c_prof, "MANDAL PROFILE", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 20, 15)
+    _format_cell(c_ssc, "SSC PUBLIC EXAM - 2026", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 20, 15)
+    _format_cell(c_sa1, "PRESENT CLASS X SA-1 (2026-27)", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 20, 15)
+    _format_cell(c_stars, "MISSION MARCH SSC 2027 - STARS", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "16693A", 20, 15)
 
-    # Row 1: Column Sub-headers
     sub_hdrs_p1 = [
         "Sl", "Mandal Name", "Sch",
         "App", "Pass", "Fail", "Pass%",
@@ -846,11 +881,14 @@ def generate_district_mandal_word_portrait(merged_df):
     ]
     for c_i, (h_txt, bg_c) in enumerate(zip(sub_hdrs_p1, hdr_bgs)):
         cell = tbl1.rows[1].cells[c_i]
-        _format_cell(cell, h_txt, 7.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bg_c, 35, 15)
+        _set_cell_exact_width(cell, col_widths_p1[c_i])
+        _format_cell(cell, h_txt, 7.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bg_c, 20, 12)
 
-    # Data Rows
     for idx_m, r in mandal_df.iterrows():
-        row_cells = tbl1.rows[idx_m + 2].cells
+        t_row = tbl1.rows[idx_m + 2]
+        t_row.height = Inches(data_row_h)
+        t_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+        row_cells = t_row.cells
         bg_row = "FFFFFF" if idx_m % 2 == 0 else "F4F7FC"
 
         ssc_a = int(r["SSC_OV_APP"])
@@ -884,6 +922,7 @@ def generate_district_mandal_word_portrait(merged_df):
         ]
 
         for c_i, val_txt in enumerate(vals):
+            _set_cell_exact_width(row_cells[c_i], col_widths_p1[c_i])
             c_bg = bg_row
             c_fg = (20, 25, 35)
             al = WD_ALIGN_PARAGRAPH.LEFT if c_i == 1 else WD_ALIGN_PARAGRAPH.CENTER
@@ -902,9 +941,8 @@ def generate_district_mandal_word_portrait(merged_df):
                     c_bg = "FFEBEB"
                     c_fg = (175, 20, 20)
 
-            _format_cell(row_cells[c_i], val_txt, 7.2, True, c_fg, al, c_bg, 38, 15)
+            _format_cell(row_cells[c_i], val_txt, 7.8, True, c_fg, al, c_bg, 20, 15)
 
-    # Grand Total Row
     d_ssc_a = int(mandal_df["SSC_OV_APP"].sum())
     d_ssc_p = int(mandal_df["SSC_OV_PASS"].sum())
     d_ssc_f = int(mandal_df["SSC_OV_FAIL"].sum())
@@ -925,7 +963,10 @@ def generate_district_mandal_word_portrait(merged_df):
     d_hm_bl = int(mandal_df["HM_BLOOMING"].sum()) if "HM_BLOOMING" in mandal_df.columns else 0
     d_hm_bl_pct = round((d_hm_bl / d_hm_t * 100), 1) if d_hm_t > 0 else 0.0
 
-    tot_cells = tbl1.rows[n_mandals + 2].cells
+    tot_row = tbl1.rows[n_mandals + 2]
+    tot_row.height = Inches(tot_h)
+    tot_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+    tot_cells = tot_row.cells
     tot_vals = [
         "", "DISTRICT TOTAL", f"{tot_schools}",
         f"{d_ssc_a}", f"{d_ssc_p}", f"{d_ssc_f}", f"{d_ssc_ppct:.1f}%",
@@ -934,49 +975,49 @@ def generate_district_mandal_word_portrait(merged_df):
         f"{d_hm_bl_pct:.1f}%" if d_hm_t > 0 else "-"
     ]
     for c_i, val_txt in enumerate(tot_vals):
+        _set_cell_exact_width(tot_cells[c_i], col_widths_p1[c_i])
         al = WD_ALIGN_PARAGRAPH.LEFT if c_i == 1 else WD_ALIGN_PARAGRAPH.CENTER
-        _format_cell(tot_cells[c_i], val_txt, 7.3, True, (255, 255, 255), al, "142D55", 45, 15)
-
-    for row in tbl1.rows:
-        for idx_c, w_in in enumerate(col_widths_p1):
-            row.cells[idx_c].width = Inches(w_in)
+        _format_cell(tot_cells[c_i], val_txt, 8.0, True, (255, 255, 255), al, "142D55", 20, 15)
 
     _add_footer_note()
 
-    # ==================== PAGE 2: DISTRICT CATEGORISATION & SUBJECT DIAGNOSTICS ====================
+    # ==================== PAGE 2: FULL-PAGE DISTRICT CATEGORISATION & SUBJECT DIAGNOSTICS ====================
     doc.add_page_break()
     _add_banner(2, "DISTRICT CONSOLIDATED CATEGORISATION & SUBJECT-WISE DIAGNOSTICS")
 
     def _add_sec_title(txt, color_rgb=(20, 45, 85)):
         p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(2)
+        p.paragraph_format.space_before = Pt(10)
+        p.paragraph_format.space_after = Pt(4)
         r = p.add_run(txt)
         r.font.name = "Calibri"
-        r.font.size = Pt(9.5)
+        r.font.size = Pt(10.5)
         r.bold = True
         r.font.color.rgb = RGBColor(*color_rgb)
 
     def _add_stars_strip_word(vals_list):
-        # 11 cols summing to 7.63 in
-        w_strip = [0.68, 0.62, 0.62, 0.62, 0.68, 0.68, 0.68, 0.68, 0.68, 0.85, 0.84]
+        w_strip = [0.70, 0.64, 0.64, 0.64, 0.69, 0.69, 0.69, 0.69, 0.69, 0.85, 0.85]
         h_strip = ["Total", "Grade A", "Grade B", "Grade C", "D-1 (1F)", "D-2 (2F)", "D-3 (3F)", "D-4 (4+F)", "D-5 (35-44)", "Blooming", "Bloom %"]
         t = doc.add_table(rows=2, cols=11)
         t.alignment = WD_TABLE_ALIGNMENT.CENTER
         t.autofit = False
-        _set_table_borders(t, "90A4AE")
+        _force_full_table_layout(t, USABLE_W, w_strip, border_color="78909C")
+        t.rows[0].height = Inches(0.36)
+        t.rows[0].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+        t.rows[1].height = Inches(0.46)
+        t.rows[1].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+
         for i, (h_t, v_t, w_in) in enumerate(zip(h_strip, vals_list, w_strip)):
             c_top = t.rows[0].cells[i]
             c_bot = t.rows[1].cells[i]
-            c_top.width = Inches(w_in)
-            c_bot.width = Inches(w_in)
-            _format_cell(c_top, h_t, 7.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1E375F", 35, 15)
+            _set_cell_exact_width(c_top, w_in)
+            _set_cell_exact_width(c_bot, w_in)
+            _format_cell(c_top, h_t, 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1E375F", 20, 15)
             if i >= 4:
-                _format_cell(c_bot, v_t, 9.0, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "FFF2F2", 45, 15)
+                _format_cell(c_bot, v_t, 10.2, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "FFF2F2", 20, 15)
             else:
-                _format_cell(c_bot, v_t, 9.0, True, (20, 30, 50), WD_ALIGN_PARAGRAPH.CENTER, "F8FBFF", 45, 15)
+                _format_cell(c_bot, v_t, 10.2, True, (20, 30, 50), WD_ALIGN_PARAGRAPH.CENTER, "F8FBFF", 20, 15)
 
-    # Section 1: State Data
     gr_a = int(mandal_df["GRADE_A"].sum())
     gr_b = int(mandal_df["GRADE_B"].sum())
     gr_c = int(mandal_df["GRADE_C"].sum())
@@ -990,7 +1031,6 @@ def generate_district_mandal_word_portrait(merged_df):
     state_vals = [f"{d_st_t:,}", f"{gr_a:,}", f"{gr_b:,}", f"{gr_c:,}", f"{d1:,}", f"{d2:,}", f"{d3:,}", f"{d4:,}", f"{d5:,}", f"{d_st_bl:,}", f"{d_st_bl_pct:.2f}%"]
     _add_stars_strip_word(state_vals)
 
-    # Section 2: HM SA-1 Marks
     hm_sh = int(mandal_df["HM_SHINING"].sum()) if "HM_SHINING" in mandal_df.columns else 0
     hm_ri = int(mandal_df["HM_RISING"].sum()) if "HM_RISING" in mandal_df.columns else 0
     hm_a = int(mandal_df["HM_A"].sum()) if "HM_A" in mandal_df.columns else 0
@@ -1007,14 +1047,18 @@ def generate_district_mandal_word_portrait(merged_df):
     hm_vals = [f"{d_hm_t:,}", f"{hm_a:,}", f"{hm_b:,}", f"{hm_c:,}", f"{hm_d1:,}", f"{hm_d2:,}", f"{hm_d3:,}", f"{hm_d4:,}", f"{hm_d5:,}", f"{d_hm_bl:,}", f"{d_hm_bl_pct:.2f}%"]
     _add_stars_strip_word(hm_vals)
 
-    # Section 3: Subject-wise Table (13 cols summing to 7.63 in)
     _add_sec_title("3. DISTRICT SUBJECT-WISE PERFORMANCE (SSC-2026 vs SA-1 2027) & BLOOMING SUBJECT BREAKDOWN", (20, 45, 85))
 
-    w_sub = [1.45, 0.48, 0.48, 0.44, 0.50, 0.48, 0.48, 0.44, 0.50, 0.58, 0.60, 0.60, 0.60]  # sum = 7.63 in
+    w_sub = [1.49, 0.49, 0.49, 0.45, 0.51, 0.49, 0.49, 0.45, 0.51, 0.59, 0.61, 0.60, 0.60]
     tbl_s = doc.add_table(rows=10, cols=13)
     tbl_s.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl_s.autofit = False
-    _set_table_borders(tbl_s, "90A4AE")
+    _force_full_table_layout(tbl_s, USABLE_W, w_sub, border_color="78909C")
+
+    tbl_s.rows[0].height = Inches(0.36)
+    tbl_s.rows[0].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+    tbl_s.rows[1].height = Inches(0.36)
+    tbl_s.rows[1].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
 
     sr0 = tbl_s.rows[0].cells
     c_s_lbl = sr0[0].merge(tbl_s.rows[1].cells[0])
@@ -1022,15 +1066,18 @@ def generate_district_mandal_word_portrait(merged_df):
     c_s_sa1 = sr0[5].merge(sr0[8])
     c_s_blm = sr0[9].merge(sr0[12])
 
-    _format_cell(c_s_lbl, "SUBJECT", 8.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 40, 20)
-    _format_cell(c_s_ssc, "SSC PUBLIC EXAM - 2026", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 40, 20)
-    _format_cell(c_s_sa1, "SA-1 EXAM (2026-27)", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 40, 20)
-    _format_cell(c_s_blm, "SA-1 BLOOMING SUBJECT BREAKDOWN", 8.0, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "9B1E1E", 40, 20)
+    _set_cell_exact_width(c_s_lbl, w_sub[0])
+    _format_cell(c_s_lbl, "SUBJECT", 8.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "142D55", 20, 20)
+    _format_cell(c_s_ssc, "SSC PUBLIC EXAM - 2026", 8.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "1C5091", 20, 20)
+    _format_cell(c_s_sa1, "SA-1 EXAM (2026-27)", 8.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "AA4414", 20, 20)
+    _format_cell(c_s_blm, "SA-1 BLOOMING SUBJECT BREAKDOWN", 8.5, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, "9B1E1E", 20, 20)
 
     s_hdr_row1 = ["App", "Pass", "Fail", "Pass%", "App", "Pass", "Fail", "Pass%", "D-1 (1F)", "D-2 to D-4", "D-5 (35-44)", "SA-1 Fail%"]
     s_bg_row1 = ["2862AA"]*4 + ["BE521E"]*4 + ["B42D2D"]*4
     for idx_h, (ht, bgc) in enumerate(zip(s_hdr_row1, s_bg_row1), start=1):
-        _format_cell(tbl_s.rows[1].cells[idx_h], ht, 7.2, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bgc, 35, 15)
+        c_h = tbl_s.rows[1].cells[idx_h]
+        _set_cell_exact_width(c_h, w_sub[idx_h])
+        _format_cell(c_h, ht, 7.8, True, (255, 255, 255), WD_ALIGN_PARAGRAPH.CENTER, bgc, 20, 15)
 
     subjects = [
         ("S1", "1st Language (Telugu)"),
@@ -1043,7 +1090,10 @@ def generate_district_mandal_word_portrait(merged_df):
     ]
 
     for idx_s, (sk, sname) in enumerate(subjects):
-        r_cells = tbl_s.rows[idx_s + 2].cells
+        s_row = tbl_s.rows[idx_s + 2]
+        s_row.height = Inches(0.54)
+        s_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+        r_cells = s_row.cells
         bg_r = "FFFFFF" if idx_s % 2 == 0 else "F6F9FE"
 
         sa = int(mandal_df[f"SSC_{sk}_APP"].sum())
@@ -1061,13 +1111,15 @@ def generate_district_mandal_word_portrait(merged_df):
         d24_s = int(mandal_df[f"HM_D24_{sk}"].sum()) if f"HM_D24_{sk}" in mandal_df.columns else 0
         d5_s = int(mandal_df[f"HM_D5_{sk}"].sum()) if f"HM_D5_{sk}" in mandal_df.columns else 0
 
-        _format_cell(r_cells[0], sname, 8.0, True, (20, 25, 35), WD_ALIGN_PARAGRAPH.LEFT, bg_r, 55, 35)
+        _set_cell_exact_width(r_cells[0], w_sub[0])
+        _format_cell(r_cells[0], sname, 8.6, True, (20, 25, 35), WD_ALIGN_PARAGRAPH.LEFT, bg_r, 20, 35)
         r_vals = [
             f"{sa:,}", f"{sp:,}", f"{sf:,}", f"{sp_pct:.1f}%",
             f"{aa:,}", f"{ap:,}", f"{af:,}", f"{ap_pct:.1f}%",
             f"{d1_s:,}", f"{d24_s:,}", f"{d5_s:,}", f"{af_pct:.1f}%"
         ]
         for ci, vt in enumerate(r_vals, start=1):
+            _set_cell_exact_width(r_cells[ci], w_sub[ci])
             cbg = bg_r
             cfg = (20, 25, 35)
             if ci in [9, 10, 11]:
@@ -1076,43 +1128,35 @@ def generate_district_mandal_word_portrait(merged_df):
             elif ci == 12 and af_pct >= 20.0:
                 cbg = "FFE6E6"
                 cfg = (180, 15, 15)
-            _format_cell(r_cells[ci], vt, 7.8, True, cfg, WD_ALIGN_PARAGRAPH.CENTER, cbg, 55, 15)
+            _format_cell(r_cells[ci], vt, 8.4, True, cfg, WD_ALIGN_PARAGRAPH.CENTER, cbg, 20, 15)
 
-    # Footer Summary Row
-    f_cells = tbl_s.rows[9].cells
+    f_row = tbl_s.rows[9]
+    f_row.height = Inches(0.46)
+    f_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+    f_cells = f_row.cells
     c_f_lbl = f_cells[0].merge(f_cells[8])
-    _format_cell(c_f_lbl, "TOTAL DISTRICT BLOOMING STUDENTS (UNIQUE STUDENT HEADCOUNT)  -->", 7.8, True, (15, 30, 65), WD_ALIGN_PARAGRAPH.RIGHT, "E8EEF8", 50, 35)
-    _format_cell(f_cells[9], f"{hm_d1:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
-    _format_cell(f_cells[10], f"{hm_d24_tot:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
-    _format_cell(f_cells[11], f"{hm_d5:,}", 8.5, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
-    _format_cell(f_cells[12], f"{d_hm_bl:,} Tot", 8.2, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 50, 15)
+    _format_cell(c_f_lbl, "TOTAL DISTRICT BLOOMING STUDENTS (UNIQUE STUDENT HEADCOUNT)  -->", 8.5, True, (15, 30, 65), WD_ALIGN_PARAGRAPH.RIGHT, "E8EEF8", 20, 35)
 
-    for row in tbl_s.rows:
-        for idx_c, w_in in enumerate(w_sub):
-            row.cells[idx_c].width = Inches(w_in)
+    for idx_f, (val_f, w_f) in enumerate([(f"{hm_d1:,}", w_sub[9]), (f"{hm_d24_tot:,}", w_sub[10]), (f"{hm_d5:,}", w_sub[11]), (f"{d_hm_bl:,} Tot", w_sub[12])], start=9):
+        _set_cell_exact_width(f_cells[idx_f], w_f)
+        _format_cell(f_cells[idx_f], val_f, 9.2, True, (170, 20, 20), WD_ALIGN_PARAGRAPH.CENTER, "E8EEF8", 20, 15)
 
-    # Space for Collector's Review Remarks Box on Page 2
-    p_rem = doc.add_paragraph()
-    p_rem.paragraph_format.space_before = Pt(8)
-    p_rem.paragraph_format.space_after = Pt(2)
-    r_rem = p_rem.add_run("4. KEY ACTION POINTS / COLLECTOR'S STATE REVIEW NOTES:")
-    r_rem.font.name = "Calibri"
-    r_rem.font.size = Pt(9.2)
-    r_rem.bold = True
-    r_rem.font.color.rgb = RGBColor(20, 45, 85)
+    _add_sec_title("4. KEY ACTION POINTS / COLLECTOR'S STATE REVIEW NOTES:", (20, 45, 85))
 
     tbl_notes = doc.add_table(rows=1, cols=1)
     tbl_notes.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl_notes.autofit = False
-    _set_table_borders(tbl_notes, "90A4AE")
+    _force_full_table_layout(tbl_notes, USABLE_W, [USABLE_W], border_color="78909C")
+    tbl_notes.rows[0].height = Inches(1.55)
+    tbl_notes.rows[0].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
     nc = tbl_notes.rows[0].cells[0]
-    nc.width = Inches(7.63)
+    _set_cell_exact_width(nc, USABLE_W)
     _format_cell(
         nc,
-        "• Focus Mandals (>25% Blooming): Special monitoring by DyEOs & MEOs with daily afternoon remedial coaching.\n"
-        "• D-1 & D-2 Category Conversion: Subject-wise micro-level practice tests for single/two-subject failed students.\n"
+        "• Focus Mandals (>25% Blooming): Special monitoring by DyEOs & MEOs with daily afternoon remedial coaching.\n\n"
+        "• D-1 & D-2 Category Conversion: Subject-wise micro-level practice tests for single/two-subject failed students.\n\n"
         "• Weekly Slip Tests & Parent-Teacher Meetings scheduled across all Government & ZP High Schools.",
-        8.5, False, (30, 35, 45), WD_ALIGN_PARAGRAPH.LEFT, "F9FBFD", 80, 80
+        9.2, False, (25, 30, 40), WD_ALIGN_PARAGRAPH.LEFT, "F9FBFD", 80, 90
     )
 
     _add_footer_note()
@@ -1122,6 +1166,7 @@ def generate_district_mandal_word_portrait(merged_df):
     return bio.getvalue()
 
 
+# ==================== DISTRICT MANDAL-WISE 2-PAGE A4 LANDSCAPE PDF ====================
 class DistrictMandalReviewPDF(FPDF):
     def __init__(self):
         super().__init__(orientation="L", unit="mm", format="A4")
