@@ -12,6 +12,27 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 
+MANDAL_ALIASES = {
+    "AKIVIDU": "AKIVEEDU",
+    "TADEPALLI GUDEM": "TADEPALLIGUDEM",
+    "NARASAPUR": "NARSAPURAM",
+    "NARASAPURAM": "NARSAPURAM",
+    "MOGALTHURU": "MOGALTUR",
+    "PALAKOLLU": "PALACOLE",
+    "ELAMANCHILI": "ELAMANCHILI",
+    "YELAMANCHILI": "ELAMANCHILI",
+}
+
+
+def _normalize_mandal(val):
+    if pd.isna(val):
+        return "-"
+    s = " ".join(str(val).strip().upper().split())
+    if s in ["", "-", "NAN", "NONE"]:
+        return "-"
+    return MANDAL_ALIASES.get(s, s)
+
+
 def _clean_udise(val):
     if pd.isna(val):
         return ""
@@ -737,9 +758,9 @@ def _format_cell(cell, text, font_size=8.0, bold=True, color_rgb=(20, 25, 35), a
     run.font.color.rgb = RGBColor(*color_rgb)
 
 
-def generate_district_mandal_word_portrait(merged_df):
+def _prepare_mandal_summary(merged_df):
     valid_df = merged_df.copy()
-    valid_df["MANDAL_CLEAN"] = valid_df["MANDAL"].fillna("-").astype(str).str.strip().str.upper()
+    valid_df["MANDAL_CLEAN"] = valid_df["MANDAL"].apply(_normalize_mandal)
     valid_df = valid_df[~valid_df["MANDAL_CLEAN"].isin(["", "-", "NAN", "NONE"])].copy()
 
     sum_cols = [c for c in valid_df.columns if c not in [
@@ -749,7 +770,11 @@ def generate_district_mandal_word_portrait(merged_df):
     mandal_grp = valid_df.groupby("MANDAL_CLEAN", as_index=False)[sum_cols].sum()
     sch_cnt_df = valid_df.groupby("MANDAL_CLEAN", as_index=False)["UDISE"].nunique().rename(columns={"UDISE": "SCH_CNT"})
     mandal_df = pd.merge(sch_cnt_df, mandal_grp, on="MANDAL_CLEAN").sort_values("MANDAL_CLEAN").reset_index(drop=True)
+    return mandal_df
 
+
+def generate_district_mandal_word_portrait(merged_df):
+    mandal_df = _prepare_mandal_summary(merged_df)
     tot_schools = int(mandal_df["SCH_CNT"].sum())
     tot_roll_10 = int(mandal_df["ROLL_10"].sum())
 
@@ -1222,18 +1247,7 @@ class DistrictMandalReviewPDF(FPDF):
             self.cell(w, h_val, v, border=1, align="C", fill=True)
 
     def build_district_report(self, merged_df):
-        valid_df = merged_df.copy()
-        valid_df["MANDAL_CLEAN"] = valid_df["MANDAL"].fillna("-").astype(str).str.strip().str.upper()
-        valid_df = valid_df[~valid_df["MANDAL_CLEAN"].isin(["", "-", "NAN", "NONE"])].copy()
-
-        sum_cols = [c for c in valid_df.columns if c not in [
-            "UDISE", "SCHOOL_NAME", "MANDAL", "MANDAL_CLEAN", "DIVISION", "MGT", "SSC_CODE", "DISTRICT"
-        ] and not c.endswith("_PCT")]
-
-        mandal_grp = valid_df.groupby("MANDAL_CLEAN", as_index=False)[sum_cols].sum()
-        sch_cnt_df = valid_df.groupby("MANDAL_CLEAN", as_index=False)["UDISE"].nunique().rename(columns={"UDISE": "SCH_CNT"})
-        mandal_df = pd.merge(sch_cnt_df, mandal_grp, on="MANDAL_CLEAN").sort_values("MANDAL_CLEAN").reset_index(drop=True)
-
+        mandal_df = _prepare_mandal_summary(merged_df)
         tot_schools = int(mandal_df["SCH_CNT"].sum())
         tot_roll_10 = int(mandal_df["ROLL_10"].sum())
 
@@ -1551,6 +1565,8 @@ def build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df=None):
             merged[col] = merged[col].replace("", pd.NA).fillna(merged[c_ssc])
         merged[col] = merged[col].fillna("-").astype(str).str.strip()
 
+    merged["MANDAL"] = merged["MANDAL"].apply(_normalize_mandal)
+
     for col in ["ROLL_6_9", "ROLL_10", "ROLL_TOT"]:
         c_ssc = f"{col}_SSC"
         if col not in merged.columns:
@@ -1635,7 +1651,8 @@ def render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx"):
         ssc_df = _read_multiheader_sheet(ssc_raw, mode="SSC")
         merged_df = build_merged_school_data(stars_df, sa1_df, ssc_df, hm_marks_df)
 
-        st.success(f"Loaded {len(merged_df)} Schools across {merged_df['MANDAL'].nunique()} Mandals.")
+        valid_mandal_cnt = merged_df[merged_df["MANDAL"] != "-"]["MANDAL"].nunique()
+        st.success(f"Loaded {len(merged_df)} Schools across {valid_mandal_cnt} Mandals.")
 
         # ==================== COLLECTOR STATE REVIEW: DISTRICT MANDAL-WISE 2-PAGE CARD ====================
         st.markdown("#### 0. Collector State Review: District Mandal-wise Consolidated Review Card (2 Pages)")
