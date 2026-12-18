@@ -3233,8 +3233,20 @@ with tab3:
 # -------------------- TAB 4: MIS REPORTS -----------------------------
 # =====================================================================
 with tab4:
-    from cse_mis import render_cse_mis_tab
-    render_cse_mis_tab()
+    mis_t1, mis_t2 = st.tabs([
+        "CSE MIS Reports",
+        "NOT MARKED ATTENDANCE - SCHOOLS LIST"
+    ])
+
+    with mis_t1:
+        from cse_mis import render_cse_mis_tab
+        render_cse_mis_tab()
+
+    with mis_t2:
+        import importlib
+        import not_marked_attendance
+        importlib.reload(not_marked_attendance)
+        not_marked_attendance.render_not_marked_attendance_tab()
     
 with tab5:
         from ssc_review import render_ssc_review_page
