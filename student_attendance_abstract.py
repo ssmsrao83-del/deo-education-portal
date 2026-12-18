@@ -16,7 +16,6 @@ def _num(val, is_float=False):
 
 
 def _read_attendance_abstract(up_file):
-    """Automatically locates the header row with 'Mandal Name' in the 2-tier Excel/CSV."""
     if up_file.name.lower().endswith(".csv"):
         raw = pd.read_csv(up_file, header=None, dtype=str)
     else:
@@ -54,7 +53,6 @@ def _read_attendance_abstract(up_file):
         loc_hol = _num(r.iloc[3]) if len(r) > 3 else 0
         tot_stu = _num(r.iloc[4]) if len(r) > 4 else 0
 
-        # Skip any extra metadata rows with zero schools and zero students
         if tot_sch == 0 and tot_stu == 0:
             continue
 
@@ -100,7 +98,6 @@ class AttendanceAbstractPDF(FPDF):
         self.set_auto_page_break(auto=True, margin=10)
 
     def header(self):
-        # Top Banner
         self.set_fill_color(10, 95, 95)
         self.rect(6, 6, 285, 16, "F")
         self.set_text_color(255, 255, 255)
@@ -115,7 +112,6 @@ class AttendanceAbstractPDF(FPDF):
         self.set_xy(9, 14.5)
         self.cell(279, 5.5, f"STUDENT ATTENDANCE - MANDAL WISE PENDING ABSTRACT ({self.title_suffix})", align="L", ln=1)
 
-        # Total width = 285mm (fits A4 Landscape cleanly from x=6 to x=291)
         self.col_widths = [11, 41, 17, 13, 18, 16, 19, 16, 21, 21, 16, 21, 17, 20, 18]
         self.headers = [
             ("S.No", ""),
@@ -143,7 +139,6 @@ class AttendanceAbstractPDF(FPDF):
         self.set_font("Helvetica", "B", 8.0)
 
         for w, (line1, line2) in zip(self.col_widths, self.headers):
-            # Draw uniform outer cell background and border
             self.set_xy(x_curr, y_hdr)
             self.cell(w, h_hdr, "", border=1, fill=True)
             if line2:
@@ -167,7 +162,6 @@ class AttendanceAbstractPDF(FPDF):
 
     def add_abstract_table(self, df):
         self.add_page()
-        # Automatically size row height so 20 mandals + total row fit snugly on 1 A4 page
         row_h = 7.4 if len(df) <= 22 else 6.6
 
         for idx, (_, r) in enumerate(df.iterrows(), start=1):
@@ -200,7 +194,6 @@ class AttendanceAbstractPDF(FPDF):
                 self.cell(w, row_h, txt, border=1, align=aln, fill=True)
             self.ln()
 
-        # Grand Total Row
         tot_sch = int(df["Total Schools"].sum())
         tot_hol = int(df["Local Holiday"].sum())
         tot_mrk = int(df["Schools Marked"].sum())
@@ -229,4 +222,79 @@ class AttendanceAbstractPDF(FPDF):
             (f"{tot_sch}", "R"),
             (f"{tot_hol}", "C"),
             (f"{tot_mrk}", "R"),
-            (f"{tot_mrk_pct:.1f}%",
+            (f"{tot_mrk_pct:.1f}%", "R"),
+            (f"{tot_pend_sch}", "R"),
+            (f"{tot_pend_sch_pct:.1f}%", "R"),
+            (f"{tot_stu}", "R"),
+            (f"{tot_cap}", "R"),
+            (f"{tot_cap_pct:.1f}%", "R"),
+            (f"{tot_pend_stu}", "R"),
+            (f"{tot_pend_stu_pct:.1f}%", "R"),
+            (f"{tot_pre}", "R"),
+            (f"{tot_abs}", "R"),
+        ]
+        for w, (txt, aln) in zip(self.col_widths, tot_vals):
+            self.cell(w, 8.8, txt, border=1, align=aln, fill=True)
+        self.ln()
+
+
+def render_student_attendance_abstract_tab():
+    st.subheader("STUDENT ATTENDANCE - ABSTRACT (Mandal-wise Pending Report)")
+
+    up_file = st.file_uploader(
+        "Upload Student Attendance Report Excel / CSV file",
+        type=["xlsx", "xls", "csv"],
+        key="up_att_abstract",
+    )
+
+    if up_file is None:
+        st.info("Mandal-wise Student Attendance Abstract Excel (.xlsx/.xls) leda CSV file upload cheyandi.")
+        return
+
+    try:
+        df = _read_attendance_abstract(up_file)
+        if df.empty:
+            st.warning("Upload chesina file lo mandal data kanipinchaledu.")
+            return
+
+        c1, c2 = st.columns(2)
+        with c1:
+            sort_opt = st.selectbox(
+                "Sort Mandals By:",
+                ["Pending Schools (High to Low)", "Pending Students (High to Low)", "Mandal Name (A to Z)"],
+                key="att_abs_sort",
+            )
+        with c2:
+            rep_date = st.date_input("Report Date:", value=datetime.today(), key="att_abs_date")
+
+        if sort_opt == "Pending Schools (High to Low)":
+            view_df = df.sort_values("Pending Schools", ascending=False).reset_index(drop=True)
+        elif sort_opt == "Pending Students (High to Low)":
+            view_df = df.sort_values("Pending Students", ascending=False).reset_index(drop=True)
+        else:
+            view_df = df.sort_values("Mandal Name", ascending=True).reset_index(drop=True)
+
+        view_df.insert(0, "S.No.", range(1, len(view_df) + 1))
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Total Schools", f"{int(view_df['Total Schools'].sum())}")
+        k2.metric("Pending Schools", f"{int(view_df['Pending Schools'].sum())}")
+        k3.metric("Total Students", f"{int(view_df['Total Students'].sum())}")
+        k4.metric("Pending Students", f"{int(view_df['Pending Students'].sum())}")
+
+        st.dataframe(view_df, use_container_width=True, hide_index=True)
+
+        date_str = rep_date.strftime("%d-%m-%Y")
+        pdf = AttendanceAbstractPDF(report_date_str=date_str, title_suffix=sort_opt.upper())
+        pdf.add_abstract_table(view_df)
+        pdf_bytes = bytes(pdf.output())
+
+        st.download_button(
+            label="Download Mandal-wise Pending Abstract PDF",
+            data=pdf_bytes,
+            file_name=f"WG_Student_Attendance_Pending_Abstract_{date_str}.pdf",
+            mime="application/pdf",
+        )
+
+    except Exception as e:
+        st.error(f"Error reading file: {e}")
