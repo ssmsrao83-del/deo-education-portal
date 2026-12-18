@@ -13,6 +13,13 @@ def _clean_str(val):
     return s
 
 
+def _normalize_status(val):
+    s = _clean_str(val)
+    if not s or s in ["-", "--", "–", "—", "NAN", "NONE", "nan", "None"]:
+        return "NOT MARKED"
+    return s
+
+
 def _smart_read_teachers_file(up_file):
     if up_file.name.lower().endswith(".csv"):
         raw = pd.read_csv(up_file, header=None, dtype=str)
@@ -67,58 +74,67 @@ class TeachersAbstractPDF(FPDF):
 
     def header(self):
         self.set_fill_color(20, 45, 85)
-        self.rect(8, 6, 281, 15, "F")
+        self.rect(6, 6, 285, 16, "F")
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 12)
-        self.set_xy(11, 8)
-        self.cell(200, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
+        self.set_xy(9, 8)
+        self.cell(205, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
         self.set_font("Helvetica", "B", 10)
         self.cell(74, 5.5, f"DATE: {self.report_date_str}", align="R", ln=1)
 
         self.set_font("Helvetica", "B", 9.5)
         self.set_text_color(225, 235, 250)
-        self.set_xy(11, 14)
-        self.cell(275, 5, "TEACHERS ATTENDANCE - MANDAL WISE NOT ATTENDED ABSTRACT", align="L", ln=1)
+        self.set_xy(9, 14.5)
+        self.cell(279, 5, "TEACHERS ATTENDANCE - MANDAL WISE NOT ATTENDED ABSTRACT", align="L", ln=1)
 
-        # Dynamic column widths totaling 281mm
-        w_sno = 12
-        w_mandal = 62
-        w_tot = 32
+        w_sno = 11
+        w_mandal = 48
+        w_tot = 24
         n_st = len(self.status_cols)
-        w_st = int((281 - w_sno - w_mandal - w_tot) / n_st) if n_st > 0 else 0
+        w_st = int((285 - w_sno - w_mandal - w_tot) / n_st) if n_st > 0 else 0
 
         self.col_widths = [w_sno, w_mandal] + [w_st] * n_st + [w_tot]
-        # Adjust rounding remainder onto Mandal column
-        diff = 281 - sum(self.col_widths)
+        diff = 285 - sum(self.col_widths)
         self.col_widths[1] += diff
 
-        headers = ["S.No.", "MANDAL NAME"] + [str(c)[:16] for c in self.status_cols] + ["TOTAL PENDING"]
-        self.set_xy(8, 24)
+        headers = ["S.No.", "MANDAL NAME"] + [str(c) for c in self.status_cols] + ["TOTAL\nPENDING"]
+
+        y_hdr = 24
+        h_hdr = 12.0
+        x_curr = 6
         self.set_fill_color(35, 75, 135)
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 8.2)
+        self.set_font("Helvetica", "B", 7.4)
+
         for w, h in zip(self.col_widths, headers):
-            self.cell(w, 9, h, border=1, align="C", fill=True)
-        self.ln()
+            # Draw uniform outer box
+            self.set_xy(x_curr, y_hdr)
+            self.cell(w, h_hdr, "", border=1, fill=True)
+            # Word-wrap text nicely inside the box
+            self.set_xy(x_curr + 0.5, y_hdr + 1.5)
+            self.multi_cell(w - 1, 4.2, h, border=0, align="C")
+            x_curr += w
+
+        self.set_y(y_hdr + h_hdr)
 
     def footer(self):
-        self.set_y(-10)
+        self.set_y(-9)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(90, 100, 115)
         self.cell(160, 5, "O/o District Educational Officer, West Godavari, Bhimavaram", align="L")
-        self.cell(121, 5, f"Page {self.page_no()}", align="R")
+        self.cell(125, 5, f"Page {self.page_no()}", align="R")
 
     def add_rows(self, abs_df):
         self.add_page()
-        row_h = 7.4 if len(abs_df) <= 22 else 6.6
+        row_h = 7.2 if len(abs_df) <= 22 else 6.4
 
         for idx, (_, r) in enumerate(abs_df.iterrows(), start=1):
             if self.get_y() + row_h > 195:
                 self.add_page()
 
             bg = (244, 247, 252) if idx % 2 == 0 else (255, 255, 255)
-            self.set_x(8)
-            vals = [(str(idx), "C", (20, 25, 35), "B"), (str(r["Mandal Name"])[:28], "L", (15, 25, 40), "B")]
+            self.set_x(6)
+            vals = [(str(idx), "C", (20, 25, 35), "B"), (str(r["Mandal Name"])[:24], "L", (15, 25, 40), "B")]
             for sc in self.status_cols:
                 vals.append((str(int(r.get(sc, 0))), "C", (40, 50, 65), ""))
             vals.append((str(int(r["TOTAL PENDING"])), "C", (185, 25, 25), "B"))
@@ -131,10 +147,10 @@ class TeachersAbstractPDF(FPDF):
             self.ln()
 
         # Grand Total Row
-        self.set_x(8)
+        self.set_x(6)
         self.set_fill_color(20, 45, 85)
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 9)
+        self.set_font("Helvetica", "B", 8.8)
         tot_vals = [("", "C"), ("DISTRICT TOTAL", "L")]
         for sc in self.status_cols:
             tot_vals.append((str(int(abs_df[sc].sum())), "C"))
@@ -154,23 +170,22 @@ class TeachersListPDF(FPDF):
 
     def header(self):
         self.set_fill_color(150, 40, 30)
-        self.rect(8, 6, 281, 15, "F")
+        self.rect(6, 6, 285, 15, "F")
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 11.5)
-        self.set_xy(11, 8)
-        self.cell(200, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
+        self.set_xy(9, 8)
+        self.cell(205, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
         self.set_font("Helvetica", "B", 9.5)
         self.cell(74, 5.5, f"DATE: {self.report_date_str}", align="R", ln=1)
 
         self.set_font("Helvetica", "B", 9)
         self.set_text_color(255, 235, 235)
-        self.set_xy(11, 14)
-        self.cell(275, 5, f"LIST OF TEACHERS NOT ATTENDED ({self.filter_label})", align="L", ln=1)
+        self.set_xy(9, 14)
+        self.cell(279, 5, f"LIST OF TEACHERS NOT ATTENDED ({self.filter_label})", align="L", ln=1)
 
-        # Total width = 281mm
-        self.col_widths = [11, 34, 72, 56, 42, 28, 38]
+        self.col_widths = [11, 34, 74, 56, 42, 28, 40]
         headers = ["S.No.", "MANDAL NAME", "SCHOOL NAME", "EMPLOYEE NAME", "DESIGNATION", "MOBILE NO.", "ATTENDANCE STATUS"]
-        self.set_xy(8, 23)
+        self.set_xy(6, 23)
         self.set_fill_color(45, 55, 75)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 7.8)
@@ -179,11 +194,11 @@ class TeachersListPDF(FPDF):
         self.ln()
 
     def footer(self):
-        self.set_y(-10)
+        self.set_y(-9)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(90, 100, 115)
         self.cell(160, 5, "O/o District Educational Officer, West Godavari, Bhimavaram", align="L")
-        self.cell(121, 5, f"Page {self.page_no()}", align="R")
+        self.cell(125, 5, f"Page {self.page_no()}", align="R")
 
     def add_rows(self, df):
         self.add_page()
@@ -196,7 +211,7 @@ class TeachersListPDF(FPDF):
                 self.add_page()
 
             bg = (252, 246, 246) if idx % 2 == 0 else (255, 255, 255)
-            self.set_x(8)
+            self.set_x(6)
             vals = [
                 (str(idx), "C"),
                 (_clean_str(r["Mandal Name"])[:20], "L"),
@@ -204,7 +219,7 @@ class TeachersListPDF(FPDF):
                 (_clean_str(r["Employee Name"])[:34], "L"),
                 (_clean_str(r["Employee Designation"])[:26], "L"),
                 (_clean_str(r["Mobile Number"])[:15], "C"),
-                (_clean_str(r["Attendance Status"])[:22], "C"),
+                (_clean_str(r["Attendance Status"])[:24], "C"),
             ]
             for w, (txt, aln) in zip(self.col_widths, vals):
                 self.set_fill_color(*bg)
@@ -228,7 +243,6 @@ def render_teachers_not_attended_tab():
     try:
         df = _smart_read_teachers_file(up_file)
 
-        # Standardize column names (handles both 'Eployee' and 'Employee' spellings)
         col_map = {}
         for c in df.columns:
             cu = str(c).strip().upper()
@@ -251,17 +265,23 @@ def render_teachers_not_attended_tab():
             if col not in df.columns:
                 df[col] = ""
 
-        # Clean empty/header rows
         df["Mandal Name"] = df["Mandal Name"].apply(_clean_str)
         df["Employee Name"] = df["Employee Name"].apply(_clean_str)
-        df["Attendance Status"] = df["Attendance Status"].apply(lambda x: _clean_str(x) if _clean_str(x) else "NOT MARKED")
+        # Convert "-" or blank to "NOT MARKED"
+        df["Attendance Status"] = df["Attendance Status"].apply(_normalize_status)
 
-        df = df[(df["Mandal Name"] != "") & (~df["Mandal Name"].str.upper().isin(["TOTAL", "GRAND TOTAL", "MANDAL NAME", "NAN"]))].copy()
+        # Skip empty rows, totals, and numeric index rows like "2"
+        df = df[
+            (df["Mandal Name"] != "")
+            & (~df["Mandal Name"].str.upper().isin(["TOTAL", "GRAND TOTAL", "MANDAL NAME", "NAN", "NONE"]))
+            & (~df["Mandal Name"].str.fullmatch(r"\d+"))
+            & (~df["Attendance Status"].str.fullmatch(r"\d+"))
+        ].copy()
+
         if df.empty:
             st.warning(f"Data rows kanipinchaledu. Detected columns: {list(df.columns)}")
             return
 
-        # Filters
         c1, c2, c3 = st.columns(3)
         with c1:
             mandals = ["ALL MANDALS"] + sorted(df["Mandal Name"].unique().tolist())
@@ -284,20 +304,24 @@ def render_teachers_not_attended_tab():
         # Build Mandal-wise Pending Abstract (Pivot)
         pivot_df = pd.crosstab(df["Mandal Name"], df["Attendance Status"]).reset_index()
         status_cols = [c for c in pivot_df.columns if c != "Mandal Name"]
+        # Put "NOT MARKED" as the first status column for easy review
+        if "NOT MARKED" in status_cols:
+            status_cols.remove("NOT MARKED")
+            status_cols = ["NOT MARKED"] + status_cols
+
         pivot_df["TOTAL PENDING"] = pivot_df[status_cols].sum(axis=1)
         pivot_df = pivot_df.sort_values("TOTAL PENDING", ascending=False).reset_index(drop=True)
         pivot_df.insert(0, "S.No.", range(1, len(pivot_df) + 1))
 
-        # KPI Cards
         k1, k2, k3 = st.columns(3)
         k1.metric("Total Not Attended Teachers", f"{len(df)}")
-        k2.metric("Mandals Affected", f"{df['Mandal Name'].nunique()}")
-        k3.metric("Filtered Teachers Count", f"{len(view_df)}")
+        k2.metric("Not Marked Attendance", f"{int((df['Attendance Status'] == 'NOT MARKED').sum())}")
+        k3.metric("Mandals Affected", f"{df['Mandal Name'].nunique()}")
 
         date_str = rep_date.strftime("%d-%m-%Y")
 
         st.markdown("#### 1. Mandal-wise Pending Abstract")
-        st.dataframe(pivot_df, use_container_width=True, hide_index=True)
+        st.dataframe(pivot_df[["S.No.", "Mandal Name"] + status_cols + ["TOTAL PENDING"]], use_container_width=True, hide_index=True)
 
         abs_pdf = TeachersAbstractPDF(report_date_str=date_str, status_cols=status_cols)
         abs_pdf.add_rows(pivot_df)
@@ -309,7 +333,11 @@ def render_teachers_not_attended_tab():
         )
 
         st.markdown("#### 2. Detailed List of Not Attended Teachers")
-        st.dataframe(view_df[["S.No.", "Mandal Name", "School Name", "Employee Name", "Employee Designation", "Mobile Number", "Attendance Status"]], use_container_width=True, hide_index=True)
+        st.dataframe(
+            view_df[["S.No.", "Mandal Name", "School Name", "Employee Name", "Employee Designation", "Mobile Number", "Attendance Status"]],
+            use_container_width=True,
+            hide_index=True,
+        )
 
         filter_lbl = f"{sel_mandal} | {sel_status}"
         list_pdf = TeachersListPDF(report_date_str=date_str, filter_label=filter_lbl)
