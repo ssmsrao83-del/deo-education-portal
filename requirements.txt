@@ -4,3 +4,5 @@ openpyxl
 python-dateutil
 fpdf2
 python-docx
+xlrd
+python-calamine
