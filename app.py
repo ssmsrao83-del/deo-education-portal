@@ -3277,7 +3277,17 @@ with tab5:
 # ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
 # ==============================================================================
 with tab6:
-    import importlib
-    import school_review_cards
-    importlib.reload(school_review_cards)
-    school_review_cards.render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx")
+    src_t1, src_t2 = st.tabs([
+        "School Review Cards",
+        "SLIP TEST ANALYSIS - MISSION MARCH"
+    ])
+
+    with src_t1:
+        # మీ ప్రస్తుత School Review Cards కోడ్ ఇక్కడ అలాగే ఉంచండి
+        pass
+
+    with src_t2:
+        import importlib
+        import slip_test_analysis
+        importlib.reload(slip_test_analysis)
+        slip_test_analysis.render_slip_test_analysis_tab()
