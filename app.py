@@ -3283,9 +3283,8 @@ with tab6:
     ])
 
     with src_t1:
-        # ఇక్కడ మీ GitHub History నుండి కాపీ చేసిన పాత 2 లైన్లు పేస్ట్ చేయండి
-        from school_review_cards import render_school_review_cards
-        render_school_review_cards()
+        from school_review_cards import render_school_review_cards_tab
+        render_school_review_cards_tab(default_excel_path="REVIEW REPORT.xlsx")
 
     with src_t2:
         import importlib
