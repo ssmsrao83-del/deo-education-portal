@@ -199,13 +199,6 @@ def _build_master_schedule(raw_df):
 
 
 def _aggregate_unique_schools_avg(raw_df, comp_df=None):
-    """
-    Guarantees internal consistency on Page 1:
-    - Avg Entered = Avg 0-9 + Avg 10-16 + Avg 17-20 (exact match!)
-    - Bloom % = (Avg 0-9 / Avg Entered) * 100
-    - Avg Pending & Avg Absent are averaged across all conducted test dates for that subject
-    - Total Students uses mode() to prevent outlier/doubled roll counts
-    """
     sch_rows = []
     has_comp = comp_df is not None and not comp_df.empty
 
@@ -238,7 +231,6 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 ab = int(round(s_grp[f"{sshort}_0_9"].mean()))
                 ar = int(round(s_grp[f"{sshort}_10_16"].mean()))
                 as_ = int(round(s_grp[f"{sshort}_17_20"].mean()))
-                # Exact match: Avg Entered = Avg 0-9 + Avg 10-16 + Avg 17-20
                 ae = ab + ar + as_
                 bpct = round((ab / ae * 100), 1) if ae > 0 else 0.0
                 avg_b_list.append(ab)
@@ -249,8 +241,7 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 ab = ar = as_ = ae = 0
                 bpct = 0.0
 
-            # Average Pending & Absent across the conducted test dates in COMP-PENDING-ABSENT
-           if not s_comp.empty:
+            if not s_comp.empty:
                 sc_sub = s_comp[s_comp["Subj_Short"] == sshort]
                 a_abs = int(round(sc_sub["Absent"].mean())) if not sc_sub.empty else 0
             else:
