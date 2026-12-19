@@ -199,6 +199,13 @@ def _build_master_schedule(raw_df):
 
 
 def _aggregate_unique_schools_avg(raw_df, comp_df=None):
+    """
+    Guarantees internal consistency on Page 1:
+    - Avg Entered = Avg 0-9 + Avg 10-16 + Avg 17-20 (exact match!)
+    - Bloom % = (Avg 0-9 / Avg Entered) * 100
+    - Avg Pending & Avg Absent are averaged across all conducted test dates for that subject
+    - Total Students uses mode() to prevent outlier/doubled roll counts
+    """
     sch_rows = []
     has_comp = comp_df is not None and not comp_df.empty
 
@@ -231,7 +238,8 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 ab = int(round(s_grp[f"{sshort}_0_9"].mean()))
                 ar = int(round(s_grp[f"{sshort}_10_16"].mean()))
                 as_ = int(round(s_grp[f"{sshort}_17_20"].mean()))
-                ae = int(round(s_grp[f"{sshort}_ENT"].mean()))
+                # Exact match: Avg Entered = Avg 0-9 + Avg 10-16 + Avg 17-20
+                ae = ab + ar + as_
                 bpct = round((ab / ae * 100), 1) if ae > 0 else 0.0
                 avg_b_list.append(ab)
                 avg_r_list.append(ar)
@@ -241,10 +249,10 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 ab = ar = as_ = ae = 0
                 bpct = 0.0
 
+            # Average Pending & Absent across the conducted test dates in COMP-PENDING-ABSENT
             if not s_comp.empty:
                 sc_sub = s_comp[s_comp["Subj_Short"] == sshort]
                 if not sc_sub.empty:
-                    ae = int(round(sc_sub["Completed"].mean()))
                     a_pend = int(round(sc_sub["Pending"].mean()))
                     a_abs = int(round(sc_sub["Absent"].mean()))
                 else:
@@ -268,7 +276,7 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
             ov_b = int(round(sum(avg_b_list) / len(avg_b_list)))
             ov_r = int(round(sum(avg_r_list) / len(avg_r_list)))
             ov_s = int(round(sum(avg_s_list) / len(avg_s_list)))
-            ov_e = int(round(sum(avg_ent_list) / len(avg_ent_list)))
+            ov_e = ov_b + ov_r + ov_s
             rec["Avg_0_9"] = ov_b
             rec["Avg_10_16"] = ov_r
             rec["Avg_17_20"] = ov_s
@@ -684,7 +692,7 @@ class MandalSlipTestCardPDF(FPDF):
             ab = int(round(m_schools_df[f"{subj_short}_AVG_0_9"].sum()))
             ar = int(round(m_schools_df[f"{subj_short}_AVG_10_16"].sum()))
             as_ = int(round(m_schools_df[f"{subj_short}_AVG_17_20"].sum()))
-            ae = int(round(m_schools_df[f"{subj_short}_AVG_ENT"].sum()))
+            ae = ab + ar + as_
             bp = round((ab / ae * 100), 1) if ae > 0 else 0.0
 
             self.set_xy(8, y_s)
@@ -893,7 +901,7 @@ def render_slip_test_analysis_tab():
         with col_b:
             st.write(" ")
             st.write(" ")
-            if st.button(f"Generate Master Bulk PDF ({len(view_sch_df)} Schools × 2 Pages)", key="btn_st_bulk"):
+            if st.button(f"Generate Master Bulk PDF ({len(view_sch_df)} Schools x 2 Pages)", key="btn_st_bulk"):
                 bulk_pdf = SchoolSlipTestCardPDF(report_date_str=date_str, master_schedule=master_schedule)
                 for _, r in view_sch_df.iterrows():
                     sch_hist = raw_df[raw_df["School Code"] == r["School Code"]]
