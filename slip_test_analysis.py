@@ -242,10 +242,15 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 bpct = 0.0
 
             # Pull Average Pending & Absent from COMP-PENDING-ABSENT sheet if available
-            if not s_comp.empty:
+           if not s_comp.empty:
                 sc_sub = s_comp[s_comp["Subj_Short"] == sshort]
-                a_pend = int(round(sc_sub["Pending"].mean())) if not sc_sub.empty else (max(0, tot_roll - ae) if n_t > 0 else tot_roll)
-                a_abs = int(round(sc_sub["Absent"].mean())) if not sc_sub.empty else 0
+                if not sc_sub.empty:
+                    ae = int(round(sc_sub["Completed"].mean()))
+                    a_pend = int(round(sc_sub["Pending"].mean()))
+                    a_abs = int(round(sc_sub["Absent"].mean()))
+                else:
+                    a_pend = max(0, tot_roll - ae) if n_t > 0 else tot_roll
+                    a_abs = 0
             else:
                 a_pend = max(0, tot_roll - ae) if n_t > 0 else tot_roll
                 a_abs = 0
