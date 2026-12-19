@@ -113,11 +113,15 @@ def _read_slip_test_excel(up_file):
 
 
 def _aggregate_unique_schools_avg(raw_df):
-    """Groups multi-date rows into UNIQUE SCHOOLS using INTEGER AVERAGES per exam."""
+    """Groups multi-date rows into UNIQUE SCHOOLS using INTEGER AVERAGES per exam and mode() for Total Students."""
     sch_rows = []
     for code, grp in raw_df.groupby("School Code", sort=False):
         first_r = grp.iloc[0]
-        tot_roll = int(grp["Total Students"].max())
+
+        # Fix: Use mode() instead of max() to avoid outlier/doubled roll values (e.g., 324 instead of 162)
+        roll_vals = grp["Total Students"][grp["Total Students"] > 0]
+        tot_roll = int(roll_vals.mode().iloc[0]) if not roll_vals.empty else 0
+
         tests_count = grp["Date"].nunique()
         dates_list = sorted([d for d in grp["Date"].unique().tolist() if d])
 
@@ -242,7 +246,7 @@ class SchoolSlipTestCardPDF(FPDF):
         self.cell(96, 4.5, "HM Review Meeting - Slip Test Analysis", align="R")
 
     def _draw_p2_table_header(self, y_hdr):
-        cw = [24, 46, 26, 26, 26, 22, 22, 29, 30, 30]  # Total = 281mm
+        cw = [24, 46, 26, 26, 26, 22, 22, 29, 30, 30]
         ch = [
             "EXAM\nDATE",
             "SUBJECT\nNAME",
@@ -413,7 +417,6 @@ class SchoolSlipTestCardPDF(FPDF):
 
         cw, y_curr = self._draw_p2_table_header(45.0)
 
-        # Flatten all conducted exams into rows sorted by Date then Subject
         detail_rows = []
         for _, hr in school_history_df.iterrows():
             d_str = str(hr["Date"])
@@ -429,7 +432,6 @@ class SchoolSlipTestCardPDF(FPDF):
                     sp = round((b3 / ent * 100), 1)
                     detail_rows.append((d_str, subj_full, b1, b2, b3, ent, pend, bp, rp, sp))
 
-        # Sort chronologically by DD-MM-YYYY
         def _sort_key(item):
             try:
                 return (datetime.strptime(item[0], "%d-%m-%Y"), item[1])
