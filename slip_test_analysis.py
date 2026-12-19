@@ -241,8 +241,7 @@ def _aggregate_unique_schools_avg(raw_df, comp_df=None):
                 ab = ar = as_ = ae = 0
                 bpct = 0.0
 
-            # Pull Average Pending & Absent from COMP-PENDING-ABSENT sheet if available
-           if not s_comp.empty:
+            if not s_comp.empty:
                 sc_sub = s_comp[s_comp["Subj_Short"] == sshort]
                 if not sc_sub.empty:
                     ae = int(round(sc_sub["Completed"].mean()))
@@ -352,7 +351,7 @@ class SchoolSlipTestCardPDF(FPDF):
         self.cell(96, 4.5, "HM Review Meeting - Slip Test Analysis", align="R")
 
     def _draw_p2_table_header(self, y_hdr):
-        cw = [24, 42, 23, 23, 23, 22, 22, 22, 26, 27, 27]  # Total = 281mm
+        cw = [24, 42, 23, 23, 23, 22, 22, 22, 26, 27, 27]
         ch = [
             "EXAM\nDATE",
             "SUBJECT\nNAME",
@@ -411,7 +410,7 @@ class SchoolSlipTestCardPDF(FPDF):
         self.set_xy(8, 61)
         self.cell(281, 5.5, "1. SUBJECT-WISE AVERAGE PERFORMANCE PER EXAM (WHOLE NUMBERS)", ln=1)
 
-        sw = [54, 18, 24, 24, 24, 24, 24, 22, 24, 43]  # Total = 281mm
+        sw = [54, 18, 24, 24, 24, 24, 24, 22, 24, 43]
         sh = ["SUBJECT NAME", "Tests\nHeld", "Avg 0-9\n(Bloom)", "Avg 10-16\n(Rising)", "Avg 17-20\n(Shine)", "Avg\nEntered", "Avg\nPending", "Avg\nAbsent", "Bloom\n%", "DIAGNOSTIC STATUS"]
         x_l = 8
         y_hdr = 67.5
