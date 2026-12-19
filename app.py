@@ -3283,8 +3283,9 @@ with tab6:
     ])
 
     with src_t1:
-        # మీ ప్రస్తుత School Review Cards కోడ్ ఇక్కడ అలాగే ఉంచండి
-        pass
+        # ఇక్కడ మీ GitHub History నుండి కాపీ చేసిన పాత 2 లైన్లు పేస్ట్ చేయండి
+        from school_review_cards import render_school_review_cards
+        render_school_review_cards()
 
     with src_t2:
         import importlib
