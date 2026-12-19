@@ -441,8 +441,7 @@ class SchoolSlipTestCardPDF(FPDF):
         self.set_font("Helvetica", "B", 9.2)
         self.set_text_color(20, 45, 85)
         self.set_xy(8, 38.5)
-        self.cell(281, 5.5, "4. DATE-WISE & SUBJECT-WISE SLIP TEST ANALYSIS (CHRONOLOGICAL ORDER — INCLUDES PENDING DATES)", ln=1)
-
+        self.cell(281, 5.5, "4. DATE-WISE & SUBJECT-WISE SLIP TEST ANALYSIS (CHRONOLOGICAL ORDER - INCLUDES PENDING DATES)", ln=1)
         cw, y_curr = self._draw_p2_table_header(45.0)
 
         # Map school's actual entries by (ISO Date, Subject Short)
