@@ -31,9 +31,13 @@ def _clean_date(val):
     if not s or s.upper() in ["NAN", "NONE", "NAT"]:
         return ""
     try:
-        dt = pd.to_datetime(s, dayfirst=True, errors="coerce")
+        # Handle YYYY-MM-DD or DD-MM-YYYY safely
+        if "-" in s and len(s.split("-")[0]) == 4:
+            dt = pd.to_datetime(s, format="%Y-%m-%d", errors="coerce")
+        else:
+            dt = pd.to_datetime(s, dayfirst=True, errors="coerce")
         if pd.notna(dt):
-            return dt.strftime("%Y-%m-%d")
+            return dt.strftime("%d-%m-%Y")
     except Exception:
         pass
     return s.split(" ")[0]
@@ -131,7 +135,7 @@ def _aggregate_unique_schools(raw_df):
     """Groups multi-date rows into EXACT UNIQUE SCHOOLS (e.g., 255 schools)."""
     sch_rows = []
     for code, grp in raw_df.groupby("School Code", sort=False):
-        grp_sorted = grp.sort_values("Date")
+        grp_sorted = grp.copy()
         first_r = grp_sorted.iloc[0]
         tot_roll = int(grp_sorted["Total Students"].max())
         tests_count = grp_sorted["Date"].nunique()
@@ -143,7 +147,7 @@ def _aggregate_unique_schools(raw_df):
             "Mandal": first_r["Mandal"],
             "Total Students": tot_roll,
             "Tests_Conducted": tests_count,
-            "Latest_Date": grp_sorted["Date"].max(),
+            "Latest_Date": sorted([d for d in grp_sorted["Date"].unique().tolist() if d])[-1] if tests_count > 0 else "-",
         }
 
         tot_0_9 = 0
@@ -175,48 +179,40 @@ def _aggregate_unique_schools(raw_df):
         rec["Rising_Pct"] = round((tot_10_16 / tot_ent * 100), 2) if tot_ent > 0 else 0.0
         rec["Shining_Pct"] = round((tot_17_20 / tot_ent * 100), 2) if tot_ent > 0 else 0.0
 
-        # Compliance on latest exam date
-        latest_day_df = grp_sorted[grp_sorted["Date"] == rec["Latest_Date"]]
-        latest_ent = int(latest_day_df["Row_Entries"].sum())
-        rec["Compliance_Status"] = "ENTERED" if latest_ent > 0 else "NOT ENTERED"
-
         sch_rows.append(rec)
 
     return pd.DataFrame(sch_rows).sort_values(["Division", "Mandal", "School Name"]).reset_index(drop=True)
 
 
-# ==================== 1. UNIQUE SCHOOL-WISE SLIP TEST REVIEW CARD (A4 LANDSCAPE) ====================
+# ==================== 2-PAGE A4 LANDSCAPE SLIP TEST REVIEW CARD ====================
 class SchoolSlipTestCardPDF(FPDF):
     def __init__(self, report_date_str):
         super().__init__(orientation="L", unit="mm", format="A4")
         self.report_date_str = report_date_str
         self.set_auto_page_break(auto=False)
 
-    def add_school_card(self, row, school_history_df):
-        self.add_page()
-
-        # Header Banner
+    def _draw_header_banner(self, row, page_num):
         self.set_fill_color(20, 45, 85)
-        self.rect(8, 6, 281, 15.5, "F")
+        self.rect(8, 5.5, 281, 14.5, "F")
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 11.5)
-        self.set_xy(11, 7.8)
-        self.cell(200, 5.5, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
-        self.set_font("Helvetica", "B", 9.5)
-        self.cell(75, 5.5, f"MISSION MARCH SSC 2027 | REPORT DATE: {self.report_date_str}", align="R", ln=1)
+        self.set_font("Helvetica", "B", 11.2)
+        self.set_xy(11, 7.2)
+        self.cell(195, 5.2, "SCHOOL EDUCATION DEPARTMENT :: WEST GODAVARI DISTRICT", ln=0)
+        self.set_font("Helvetica", "B", 9.2)
+        self.cell(80, 5.2, f"MISSION MARCH SSC 2027 | PAGE {page_num}/2 | DATE: {self.report_date_str}", align="R", ln=1)
 
-        self.set_font("Helvetica", "", 8.6)
+        self.set_font("Helvetica", "", 8.4)
         self.set_text_color(225, 235, 250)
-        self.set_xy(11, 14)
-        self.cell(275, 5, "SCHOOL-WISE CUMULATIVE SLIP TEST ANALYSIS & PROGRESSION REPORT CARD (ALL DATES)", ln=1)
+        self.set_xy(11, 13.0)
+        self.cell(275, 4.8, "SCHOOL-WISE SLIP TEST ANALYSIS, DATE-WISE SUBJECT BREAKDOWN & MANDAL PRIORITY CARD", ln=1)
 
-        # School Metadata Box
+        # School Metadata Bar
         self.set_fill_color(242, 246, 252)
         self.set_draw_color(180, 195, 220)
-        self.rect(8, 23.5, 281, 15.5, "FD")
+        self.rect(8, 21.5, 281, 14.5, "FD")
         self.set_text_color(15, 30, 60)
-        self.set_font("Helvetica", "B", 11)
-        self.set_xy(11, 25)
+        self.set_font("Helvetica", "B", 10.8)
+        self.set_xy(11, 22.8)
         self.cell(208, 5.5, f"{row['School Name']}  (UDISE: {row['School Code']})"[:95], ln=0)
 
         bl_pct = float(row["Blooming_Pct"])
@@ -230,20 +226,34 @@ class SchoolSlipTestCardPDF(FPDF):
             self.set_fill_color(20, 125, 55)
             badge_txt = "SATISFACTORY PERFORMANCE"
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 8.0)
-        self.set_xy(222, 25)
-        self.cell(64, 5.8, badge_txt, border=0, align="C", fill=True)
+        self.set_font("Helvetica", "B", 7.8)
+        self.set_xy(222, 22.8)
+        self.cell(64, 5.6, badge_txt, border=0, align="C", fill=True)
 
-        self.set_font("Helvetica", "B", 8.8)
+        self.set_font("Helvetica", "B", 8.5)
         self.set_text_color(45, 55, 75)
-        self.set_xy(11, 32)
+        self.set_xy(11, 29.2)
         self.cell(
-            275, 5.2,
+            275, 4.8,
             f"Division: {row['Division']}   |   Mandal: {row['Mandal']}   |   Class X Roll: {int(row['Total Students'])}   |   Exams Held: {int(row['Tests_Conducted'])} Dates   |   Latest: {row['Latest_Date']}",
             ln=1
         )
 
-        # KPI Cards Row
+    def _draw_footer(self, row):
+        self.set_draw_color(190, 200, 215)
+        self.line(8, 199.5, 289, 199.5)
+        self.set_font("Helvetica", "I", 7.8)
+        self.set_text_color(90, 100, 115)
+        self.set_xy(8, 201)
+        self.cell(185, 4.5, f"O/o District Educational Officer, West Godavari, Bhimavaram | School: {row['School Name'][:55]}", align="L")
+        self.cell(96, 4.5, "HM Review Meeting - Slip Test Analysis", align="R")
+
+    def add_school_card(self, row, school_history_df, mandal_schools_df):
+        # ==================== PAGE 1/2: OVERVIEW, FOCUS SUBJECTS & MANDAL PRIORITY ====================
+        self.add_page()
+        self._draw_header_banner(row, 1)
+
+        bl_pct = float(row["Blooming_Pct"])
         kpis = [
             (8, 67, (235, 244, 255), (25, 75, 145), "CUMULATIVE ENTRIES", f"{int(row['Total_Subject_Entries'])}"),
             (79, 67, (255, 236, 236), (185, 25, 25), "BLOOMING (0-9 MARKS)", f"{int(row['Total_0_9'])}  ({bl_pct:.1f}%)"),
@@ -253,25 +263,25 @@ class SchoolSlipTestCardPDF(FPDF):
         for x_k, w_k, bg_rgb, fg_rgb, lbl, val in kpis:
             self.set_fill_color(*bg_rgb)
             self.set_draw_color(*fg_rgb)
-            self.rect(x_k, 42, 67 if x_k < 221 else 68, 17, "FD")
-            self.set_xy(x_k, 43.8)
+            self.rect(x_k, 39.5, w_k, 17, "FD")
+            self.set_xy(x_k, 41.2)
             self.set_font("Helvetica", "B", 7.6)
             self.set_text_color(*fg_rgb)
             self.cell(w_k, 4.5, lbl, align="C")
-            self.set_xy(x_k, 49.5)
+            self.set_xy(x_k, 47)
             self.set_font("Helvetica", "B", 12.2)
             self.cell(w_k, 7, val, align="C")
 
-        # LEFT TABLE: Cumulative Subject-wise Risk Analysis (width = 165mm)
+        # LEFT: Subject-wise Cumulative Table
         self.set_font("Helvetica", "B", 9.0)
         self.set_text_color(20, 45, 85)
-        self.set_xy(8, 62.5)
-        self.cell(165, 5.5, "1. SUBJECT-WISE CUMULATIVE RISK ANALYSIS (ALL DATES)", ln=1)
+        self.set_xy(8, 60.5)
+        self.cell(165, 5.5, "1. SUBJECT-WISE CUMULATIVE ANALYSIS (ALL DATES)", ln=1)
 
         sw = [46, 19, 19, 19, 18, 19, 25]
         sh = ["SUBJECT", "0-9\n(Bloom)", "10-16\n(Rising)", "17-20\n(Shine)", "Total\nEnt.", "Bloom\n%", "STATUS"]
         x_l = 8
-        y_hdr = 69
+        y_hdr = 66.5
         self.set_fill_color(10, 95, 95)
         self.set_text_color(255, 255, 255)
         self.set_font("Helvetica", "B", 7.2)
@@ -287,6 +297,7 @@ class SchoolSlipTestCardPDF(FPDF):
 
         y_r = y_hdr + 9.5
         rh = 11.2
+        subj_risk_list = []
         for subj_full, subj_short in SUBJECTS:
             b1 = int(row[f"{subj_short}_0_9"])
             b2 = int(row[f"{subj_short}_10_16"])
@@ -294,11 +305,14 @@ class SchoolSlipTestCardPDF(FPDF):
             ent = int(row[f"{subj_short}_ENT"])
             bpct = float(row[f"{subj_short}_0_9_pct"])
 
+            if ent > 0:
+                subj_risk_list.append((subj_full, bpct, b1))
+
             if ent == 0:
-                bg_row, st_t, fg_st = (248, 249, 250), "Not Conducted", (110, 110, 110)
-            elif bpct >= 30.0:
+                bg_row, st_t, fg_st = (248, 249, 250), "Not Held", (110, 110, 110)
+            elif bpct >= 25.0:
                 bg_row, st_t, fg_st = (255, 236, 236), "CRITICAL", (185, 25, 25)
-            elif bpct > 0:
+            elif bpct >= 10.0:
                 bg_row, st_t, fg_st = (255, 249, 232), "REMEDIAL", (165, 95, 0)
             else:
                 bg_row, st_t, fg_st = (236, 250, 241), "GOOD", (15, 115, 50)
@@ -316,180 +330,172 @@ class SchoolSlipTestCardPDF(FPDF):
             self.cell(sw[3], rh, str(b3), border=1, align="C", fill=True)
             self.set_text_color(20, 25, 35)
             self.cell(sw[4], rh, str(ent), border=1, align="C", fill=True)
-            self.set_text_color(185, 25, 25 if bpct >= 30 else 35)
+            self.set_text_color(185, 25, 25 if bpct >= 25 else 35)
             self.cell(sw[5], rh, f"{bpct:.1f}%", border=1, align="C", fill=True)
             self.set_text_color(*fg_st)
             self.set_font("Helvetica", "B", 7.2)
             self.cell(sw[6], rh, st_t, border=1, align="C", fill=True)
             y_r += rh
 
-        # RIGHT TABLE: Date-wise Progression Tracker (width = 111mm, starts at x=178)
+        # RIGHT TOP: WHICH SUBJECTS NEED FOCUS
+        subj_risk_list.sort(key=lambda x: x[1], reverse=True)
+        self.set_font("Helvetica", "B", 9.0)
+        self.set_text_color(185, 25, 25)
+        self.set_xy(178, 60.5)
+        self.cell(111, 5.5, "2. WHICH SUBJECTS NEED FOCUS (TOP 3)", ln=1)
+
+        self.set_fill_color(255, 240, 240)
+        self.set_draw_color(195, 45, 45)
+        self.rect(178, 66.5, 111, 27, "FD")
+        y_f = 69
+        if subj_risk_list:
+            for rank_s, (sname, bp, bc) in enumerate(subj_risk_list[:3], start=1):
+                self.set_xy(181, y_f)
+                self.set_font("Helvetica", "B", 8.5)
+                self.set_text_color(150, 20, 20)
+                self.cell(105, 6.8, f"{rank_s}. {sname}:  {bp:.1f}% Blooming  ({bc} Entries)", ln=1)
+                y_f += 7.5
+        else:
+            self.set_xy(181, 75)
+            self.set_font("Helvetica", "", 8.2)
+            self.cell(105, 6, "No exam entries available.")
+
+        # RIGHT BOTTOM: WHICH SCHOOLS NEED FOCUS IN THIS MANDAL (TOP 5)
         self.set_font("Helvetica", "B", 9.0)
         self.set_text_color(20, 45, 85)
-        self.set_xy(178, 62.5)
-        self.cell(111, 5.5, "2. DATE-WISE PROGRESSION TRACKER", ln=1)
+        self.set_xy(178, 98)
+        self.cell(111, 5.5, f"3. FOCUS SCHOOLS IN {row['Mandal']} (TOP 5)", ln=1)
 
-        dw = [25, 18, 18, 18, 16, 16]
-        dh = ["EXAM\nDATE", "0-9\n(Bloom)", "10-16\n(Rising)", "17-20\n(Shine)", "Bloom\n%", "Shine\n%"]
-        x_d = 178
+        mw = [8, 63, 20, 20]
+        mh = ["Rk", "SCHOOL NAME", "Bloom %", "Shine %"]
+        x_m = 178
         self.set_fill_color(35, 75, 135)
         self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 7.0)
-        for w, h in zip(dw, dh):
-            self.set_xy(x_d, y_hdr)
-            self.cell(w, 9.5, "", border=1, fill=True)
-            lines = h.split("\n")
-            sy = y_hdr + (9.5 - len(lines) * 3.6) / 2
-            for li, lt in enumerate(lines):
-                self.set_xy(x_d, sy + li * 3.6)
-                self.cell(w, 3.6, lt, border=0, align="C")
-            x_d += w
+        self.set_font("Helvetica", "B", 7.2)
+        for w, h in zip(mw, mh):
+            self.set_xy(x_m, 104)
+            self.cell(w, 7.5, h, border=1, align="C", fill=True)
+            x_m += w
 
-        # Show up to latest 10 exam dates cleanly inside the box
-        hist_df = school_history_df.sort_values("Date", ascending=False).head(10).sort_values("Date")
-        y_d = y_hdr + 9.5
-        dh_row = 7.8
-        for _, hr in hist_df.iterrows():
-            self.set_xy(178, y_d)
-            self.set_fill_color(248, 250, 255)
-            self.set_text_color(20, 25, 35)
-            self.set_font("Helvetica", "B", 7.4)
-            self.cell(dw[0], dh_row, str(hr["Date"]), border=1, align="C", fill=True)
+        top_mandal = mandal_schools_df.sort_values("Blooming_Pct", ascending=False).head(5).reset_index(drop=True)
+        y_m = 111.5
+        for idx_m, mr in top_mandal.iterrows():
+            is_this = (str(mr["School Code"]) == str(row["School Code"]))
+            self.set_fill_color(255, 245, 210) if is_this else self.set_fill_color(255, 255, 255)
+            self.set_text_color(15, 25, 45)
+            self.set_font("Helvetica", "B" if is_this else "", 7.2)
+            self.set_xy(178, y_m)
+            self.cell(mw[0], 8.2, str(idx_m + 1), border=1, align="C", fill=True)
+            self.cell(mw[1], 8.2, f" {str(mr['School Name'])[:30]}", border=1, align="L", fill=True)
             self.set_text_color(185, 25, 25)
-            self.cell(dw[1], dh_row, str(int(hr["Row_0_9"])), border=1, align="C", fill=True)
-            self.set_text_color(175, 95, 5)
-            self.cell(dw[2], dh_row, str(int(hr["Row_10_16"])), border=1, align="C", fill=True)
+            self.cell(mw[2], 8.2, f"{mr['Blooming_Pct']:.1f}%", border=1, align="C", fill=True)
             self.set_text_color(15, 115, 50)
-            self.cell(dw[3], dh_row, str(int(hr["Row_17_20"])), border=1, align="C", fill=True)
-            self.set_text_color(185, 25, 25 if hr["Row_Blooming_Pct"] >= 30 else 35)
-            self.cell(dw[4], dh_row, f"{hr['Row_Blooming_Pct']:.1f}%", border=1, align="C", fill=True)
-            self.set_text_color(15, 115, 50)
-            self.cell(dw[5], dh_row, f"{hr['Row_Shining_Pct']:.1f}%", border=1, align="C", fill=True)
-            y_d += dh_row
+            self.cell(mw[3], 8.2, f"{mr['Shining_Pct']:.1f}%", border=1, align="C", fill=True)
+            y_m += 8.2
 
         # Action Box
         self.set_fill_color(245, 248, 252)
         self.set_draw_color(140, 160, 190)
-        self.rect(8, 173, 281, 22, "FD")
-        self.set_xy(11, 174.5)
-        self.set_font("Helvetica", "B", 8.2)
+        self.rect(8, 166, 281, 29, "FD")
+        self.set_xy(11, 168.5)
+        self.set_font("Helvetica", "B", 8.5)
         self.set_text_color(20, 45, 85)
-        self.cell(275, 4.5, "MISSION MARCH SSC 2027 - PHASE II ACTION POINTS (Rc.No. GE-EXAMOSSC(REFM)/7/2026-DGE):", ln=1)
-        self.set_font("Helvetica", "", 7.8)
+        self.cell(275, 5, "KEY ACTION POINTS AS PER MISSION MARCH SSC 2027 - PHASE II (Rc.No. GE-EXAMOSSC(REFM)/7/2026-DGE):", ln=1)
+        self.set_font("Helvetica", "", 8.2)
         self.set_text_color(35, 45, 60)
-        self.set_xy(11, 179.5)
+        self.set_xy(11, 174.5)
         self.multi_cell(
-            275, 4.4,
-            "1. Focus on reducing 0-9 Marks (Blooming Stars) week-on-week through 8:00-9:00 AM Remedial Session & Level-1 Question Bank.\n"
-            "2. Ensure every Slip Test's marks are uploaded in LEAP App within 24 hours. Track individual migration: 0-9 -> 10-16 -> 17-20.\n"
-            "3. Schools with >= 30% Blooming require special monitoring & Mentor follow-up during DEO / DyEO / MEO visits."
+            275, 5.2,
+            "1. Focus Subjects (above) require immediate Remedial Coaching from 8:00 AM - 9:00 AM using the Level-1 Question Bank.\n"
+            "2. Check Page 2 for Date-wise Subject Analysis & Marks Entry Pendency Students Count (Class X Roll minus Entered).\n"
+            "3. Ensure all pending slip test marks are uploaded in LEAP App within 24 hours. Track student migration: 0-9 -> 10-16 -> 17-20."
         )
 
-        # Page Footer
-        self.set_draw_color(190, 200, 215)
-        self.line(8, 199, 289, 199)
-        self.set_font("Helvetica", "I", 8)
-        self.set_text_color(90, 100, 115)
-        self.set_xy(8, 200.5)
-        self.cell(185, 5, f"O/o District Educational Officer, West Godavari, Bhimavaram | School: {row['School Name'][:55]}", align="L")
-        self.cell(96, 5, "HM Review Meeting - Slip Test Analysis", align="R")
+        self._draw_footer(row)
 
-
-# ==================== 2. MANDAL-WISE ABSTRACT PDF ====================
-class SlipTestMandalPDF(FPDF):
-    def __init__(self, report_date_str, title_suffix="ALL MANDALS"):
-        super().__init__(orientation="L", unit="mm", format="A4")
-        self.report_date_str = report_date_str
-        self.title_suffix = title_suffix
-        self.set_auto_page_break(auto=True, margin=10)
-
-    def header(self):
-        self.set_fill_color(20, 45, 85)
-        self.rect(6, 5, 285, 15, "F")
-        self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 11.5)
-        self.set_xy(9, 7)
-        self.cell(205, 5.5, "MISSION MARCH SSC 2027 - PHASE II :: SLIP TEST ANALYSIS", ln=0)
-        self.set_font("Helvetica", "B", 9.5)
-        self.cell(74, 5.5, f"DATE: {self.report_date_str}", align="R", ln=1)
-
-        self.set_font("Helvetica", "B", 8.5)
-        self.set_text_color(225, 235, 250)
-        self.set_xy(9, 13)
-        self.cell(279, 5, f"MANDAL-WISE UNIQUE SCHOOLS ABSTRACT ({self.title_suffix})", align="L", ln=1)
-
-        self.col_widths = [9, 32, 13, 18, 17, 17, 17, 17, 17, 17, 17, 17, 19, 19, 19, 20]
-        diff = 285 - sum(self.col_widths)
-        self.col_widths[1] += diff
-
-        headers = [
-            "S.No", "Mandal\nName", "Uniq\nSch", "Total\nRoll",
-            "TEL\n0-9%", "HIN\n0-9%", "ENG\n0-9%", "MAT\n0-9%",
-            "PS\n0-9%", "BS\n0-9%", "SOC\n0-9%",
-            "0-9\n(Bloom)", "10-16\n(Rising)", "17-20\n(Shine)",
-            "Bloom\n%", "Shine\n%"
-        ]
-        y_hdr = 22
-        h_hdr = 11.0
-        x_curr = 6
-        self.set_fill_color(10, 95, 95)
-        self.set_text_color(255, 255, 255)
-        self.set_font("Helvetica", "B", 7.0)
-        for w, h in zip(self.col_widths, headers):
-            self.set_xy(x_curr, y_hdr)
-            self.cell(w, h_hdr, "", border=1, fill=True)
-            lines = h.split("\n")
-            start_y = y_hdr + (h_hdr - len(lines) * 3.8) / 2
-            for li, ltxt in enumerate(lines):
-                self.set_xy(x_curr, start_y + li * 3.8)
-                self.cell(w, 3.8, ltxt, border=0, align="C")
-            x_curr += w
-        self.set_y(y_hdr + h_hdr)
-
-    def footer(self):
-        self.set_y(-9)
-        self.set_font("Helvetica", "I", 7.5)
-        self.set_text_color(90, 100, 115)
-        self.cell(160, 5, "O/o District Educational Officer, West Godavari, Bhimavaram", align="L")
-        self.cell(125, 5, f"Page {self.page_no()}", align="R")
-
-    def add_rows(self, mdf):
+        # ==================== PAGE 2/2: SUBJECT-WISE & DATE-WISE ANALYSIS + PENDENCY ====================
         self.add_page()
-        row_h = 7.2 if len(mdf) <= 22 else 6.4
-        for idx, (_, r) in enumerate(mdf.iterrows(), start=1):
-            if self.get_y() + row_h > 195:
-                self.add_page()
-            bg = (244, 248, 252) if idx % 2 == 0 else (255, 255, 255)
-            self.set_x(6)
-            vals = [
-                (str(idx), "C", (20, 25, 35), "B"),
-                (str(r["Mandal"])[:18], "L", (15, 25, 40), "B"),
-                (str(int(r["Schools"])), "C", (20, 25, 35), ""),
-                (str(int(r["Total Students"])), "R", (20, 25, 35), ""),
-                (f"{r['TELUGU_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["TELUGU_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['HINDI_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["HINDI_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['ENGLISH_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["ENGLISH_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['MATHS_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["MATHS_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['PS_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["PS_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['BS_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["BS_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (f"{r['SOCIAL_0_9_pct']:.1f}%", "C", (185, 25, 25) if r["SOCIAL_0_9_pct"] >= 30 else (30, 40, 55), ""),
-                (str(int(r["Total_0_9"])), "R", (185, 25, 25), "B"),
-                (str(int(r["Total_10_16"])), "R", (180, 100, 0), ""),
-                (str(int(r["Total_17_20"])), "R", (15, 110, 50), ""),
-                (f"{r['Blooming_Pct']:.1f}%", "R", (185, 25, 25), "B"),
-                (f"{r['Shining_Pct']:.1f}%", "R", (15, 110, 50), "B"),
-            ]
-            for w, (txt, aln, clr, sty) in zip(self.col_widths, vals):
-                self.set_fill_color(*bg)
-                self.set_text_color(*clr)
-                self.set_font("Helvetica", sty, 7.6)
-                self.cell(w, row_h, txt, border=1, align=aln, fill=True)
-            self.ln()
+        self._draw_header_banner(row, 2)
+
+        self.set_font("Helvetica", "B", 9.0)
+        self.set_text_color(20, 45, 85)
+        self.set_xy(8, 38)
+        self.cell(281, 5, "4. SUBJECT-WISE & DATE-WISE SLIP TEST ANALYSIS (BLOOMING / RISING / SHINING & ENTRY PENDENCY)", ln=1)
+
+        # 2-column grid for 7 subjects: Col 1 (x=8, w=138), Col 2 (x=151, w=138)
+        col_xs = [8, 151]
+        row_ys = [44, 83, 122, 161]
+        sub_cw = [24, 17, 17, 17, 19, 21, 23]  # Total = 138mm
+        sub_ch = ["EXAM DATE", "0-9", "10-16", "17-20", "Entered", "Pending", "Bloom %"]
+        tot_roll = int(row["Total Students"])
+
+        for idx_s, (subj_full, subj_short) in enumerate(SUBJECTS):
+            gx = col_xs[idx_s % 2]
+            gy = row_ys[idx_s // 2]
+
+            # Filter dates where this subject actually had marks entered
+            s_hist = school_history_df[school_history_df[f"{subj_short}_ENT"] > 0].copy()
+
+            # Subject Mini-Title Bar
+            self.set_xy(gx, gy)
+            self.set_fill_color(10, 95, 95)
+            self.set_text_color(255, 255, 255)
+            self.set_font("Helvetica", "B", 7.8)
+            self.cell(138, 5.5, f"  {subj_full.upper()}   (Total Tests: {len(s_hist)} | Roll: {tot_roll})", border=1, align="L", fill=True)
+
+            # Mini Header
+            x_t = gx
+            self.set_fill_color(45, 65, 95)
+            self.set_font("Helvetica", "B", 6.5)
+            for w, h in zip(sub_cw, sub_ch):
+                self.set_xy(x_t, gy + 5.5)
+                self.cell(w, 5.0, h, border=1, align="C", fill=True)
+                x_t += w
+
+            # Rows (up to 5 latest exam dates per subject so all 7 fit cleanly on Page 2)
+            y_t = gy + 10.5
+            if s_hist.empty:
+                self.set_xy(gx, y_t)
+                self.set_fill_color(250, 250, 252)
+                self.set_text_color(120, 120, 120)
+                self.set_font("Helvetica", "I", 7.0)
+                self.cell(138, 12, "No marks entered for this subject yet.", border=1, align="C", fill=True)
+            else:
+                s_hist_show = s_hist.tail(5)
+                rh_m = 4.9
+                for _, sr in s_hist_show.iterrows():
+                    b1 = int(sr[f"{subj_short}_0_9"])
+                    b2 = int(sr[f"{subj_short}_10_16"])
+                    b3 = int(sr[f"{subj_short}_17_20"])
+                    ent = int(sr[f"{subj_short}_ENT"])
+                    pend = max(0, tot_roll - ent)
+                    bpct = round((b1 / ent * 100), 1) if ent > 0 else 0.0
+
+                    self.set_xy(gx, y_t)
+                    self.set_fill_color(255, 255, 255)
+                    self.set_text_color(20, 25, 35)
+                    self.set_font("Helvetica", "B", 6.8)
+                    self.cell(sub_cw[0], rh_m, str(sr["Date"]), border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25)
+                    self.cell(sub_cw[1], rh_m, str(b1), border=1, align="C", fill=True)
+                    self.set_text_color(175, 95, 5)
+                    self.cell(sub_cw[2], rh_m, str(b2), border=1, align="C", fill=True)
+                    self.set_text_color(15, 115, 50)
+                    self.cell(sub_cw[3], rh_m, str(b3), border=1, align="C", fill=True)
+                    self.set_text_color(20, 25, 35)
+                    self.cell(sub_cw[4], rh_m, str(ent), border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25 if pend > 0 else 90)
+                    self.cell(sub_cw[5], rh_m, str(pend), border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25 if bpct >= 25 else 35)
+                    self.cell(sub_cw[6], rh_m, f"{bpct:.1f}%", border=1, align="C", fill=True)
+                    y_t += rh_m
+
+        self._draw_footer(row)
 
 
 # ==================== STREAMLIT UI ====================
 def render_slip_test_analysis_tab():
-    st.subheader("SLIP TEST ANALYSIS - MISSION MARCH SSC 2027 (MULTI-DATE UNIQUE SCHOOLS)")
+    st.subheader("SLIP TEST ANALYSIS - MISSION MARCH SSC 2027 (2-PAGE SCHOOL REVIEW CARDS)")
 
     up_file = st.file_uploader(
         "Upload Slip Test Marks Entry Excel / CSV file (One or Multiple Dates)",
@@ -498,7 +504,7 @@ def render_slip_test_analysis_tab():
     )
 
     if up_file is None:
-        st.info("Excel (.xlsx/.xls) leda CSV file upload cheyandi. Dates enni unnaa, Unique Schools (max 255) ki okkokka cumulative Review Card + Date-wise Progression Tracker generate avutayi.")
+        st.info("Excel (.xlsx/.xls) leda CSV file upload cheyandi. Prathi school ki 2-page PDF Review Card (Page 1: Overview & Focus Subjects/Schools | Page 2: Subject-wise & Date-wise Analysis + Pending Count) generate avutundi.")
         return
 
     try:
@@ -507,11 +513,10 @@ def render_slip_test_analysis_tab():
             st.warning("Upload chesina file lo school data kanipinchaledu.")
             return
 
-        # Aggregate into UNIQUE schools
         sch_df = _aggregate_unique_schools(raw_df)
         unique_dates = sorted([d for d in raw_df["Date"].unique().tolist() if d])
 
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3 = st.columns(3)
         with c1:
             divs = ["ALL DIVISIONS"] + sorted([d for d in sch_df["Division"].unique().tolist() if d])
             sel_div = st.selectbox("Division:", divs, key="st_div")
@@ -520,28 +525,12 @@ def render_slip_test_analysis_tab():
             mandals = ["ALL MANDALS"] + sorted([m for m in sub_df["Mandal"].unique().tolist() if m])
             sel_mandal = st.selectbox("Mandal:", mandals, key="st_mandal")
         with c3:
-            date_opts = ["ALL DATES (CUMULATIVE)"] + unique_dates
-            sel_date_filter = st.selectbox("Exam Date View:", date_opts, key="st_date_view")
-        with c4:
             rep_date = st.date_input("Report Print Date:", value=datetime.today(), key="st_date")
 
-        # Filter raw_df by selected date if chosen
-        filt_raw = raw_df.copy()
-        if sel_date_filter != "ALL DATES (CUMULATIVE)":
-            filt_raw = filt_raw[filt_raw["Date"] == sel_date_filter]
-            view_sch_df = _aggregate_unique_schools(filt_raw)
-        else:
-            view_sch_df = sch_df.copy()
-
-        if sel_div != "ALL DIVISIONS":
-            view_sch_df = view_sch_df[view_sch_df["Division"] == sel_div]
-        if sel_mandal != "ALL MANDALS":
-            view_sch_df = view_sch_df[view_sch_df["Mandal"] == sel_mandal]
-
+        view_sch_df = sub_df if sel_mandal == "ALL MANDALS" else sub_df[sub_df["Mandal"] == sel_mandal]
         view_sch_df = view_sch_df.sort_values(["Division", "Mandal", "School Name"]).reset_index(drop=True)
         date_str = rep_date.strftime("%d-%m-%Y")
 
-        # KPI Cards showing EXACT UNIQUE SCHOOL COUNT
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Unique Schools", f"{len(view_sch_df)} Schools")
         k2.metric("Total Exam Dates", f"{len(unique_dates)} Dates")
@@ -553,8 +542,7 @@ def render_slip_test_analysis_tab():
 
         st.divider()
 
-        # School-wise Cards (Always 1 Card per Unique School!)
-        st.markdown(f"#### 1. School-wise Slip Test Review Cards ({len(view_sch_df)} Unique Schools)")
+        st.markdown(f"#### 1. School-wise 2-Page Slip Test Review Cards ({len(view_sch_df)} Unique Schools)")
         col_a, col_b = st.columns(2)
         with col_a:
             sch_labels = [f"{r['School Code']} - {r['School Name']} ({r['Mandal']})" for _, r in view_sch_df.iterrows()]
@@ -563,13 +551,15 @@ def render_slip_test_analysis_tab():
                 sel_code = sel_sch.split(" - ")[0].strip()
                 sch_row = view_sch_df[view_sch_df["School Code"] == sel_code].iloc[0]
                 sch_hist = raw_df[raw_df["School Code"] == sel_code]
+                mandal_grp = sch_df[sch_df["Mandal"] == sch_row["Mandal"]]
+
                 sc_pdf = SchoolSlipTestCardPDF(report_date_str=date_str)
-                sc_pdf.add_school_card(sch_row, sch_hist)
+                sc_pdf.add_school_card(sch_row, sch_hist, mandal_grp)
                 safe_n = "".join(ch if ch.isalnum() or ch in (" ", "_") else "_" for ch in sch_row["School Name"]).strip().replace(" ", "_")
                 st.download_button(
-                    label=f"Download {sch_row['School Name'][:28]} Card PDF",
+                    label=f"Download {sch_row['School Name'][:26]} Card PDF (2 Pages)",
                     data=bytes(sc_pdf.output()),
-                    file_name=f"{sch_row['School Code']}_{safe_n}_Slip_Test_Card.pdf",
+                    file_name=f"{sch_row['School Code']}_{safe_n}_Slip_Test_2Page_Card.pdf",
                     mime="application/pdf",
                     type="primary",
                 )
@@ -577,55 +567,28 @@ def render_slip_test_analysis_tab():
         with col_b:
             st.write(" ")
             st.write(" ")
-            if st.button(f"Generate Master Bulk PDF ({len(view_sch_df)} Unique Schools)", key="btn_st_bulk"):
+            if st.button(f"Generate Master Bulk PDF ({len(view_sch_df)} Schools × 2 Pages)", key="btn_st_bulk"):
                 bulk_pdf = SchoolSlipTestCardPDF(report_date_str=date_str)
                 for _, r in view_sch_df.iterrows():
                     sch_hist = raw_df[raw_df["School Code"] == r["School Code"]]
-                    bulk_pdf.add_school_card(r, sch_hist)
+                    mandal_grp = sch_df[sch_df["Mandal"] == r["Mandal"]]
+                    bulk_pdf.add_school_card(r, sch_hist, mandal_grp)
                 tag = sel_mandal if sel_mandal != "ALL MANDALS" else sel_div
                 st.download_button(
-                    label=f"Download Master Slip Test Cards PDF ({len(view_sch_df)} Pages)",
+                    label=f"Download Master Slip Test Cards PDF ({len(view_sch_df)*2} Pages)",
                     data=bytes(bulk_pdf.output()),
-                    file_name=f"Master_Slip_Test_Cards_{tag.replace(' ', '_')}_{date_str}.pdf",
+                    file_name=f"Master_Slip_Test_2Page_Cards_{tag.replace(' ', '_')}_{date_str}.pdf",
                     mime="application/pdf",
                 )
 
         st.divider()
-
-        # Mandal-wise Abstract
-        agg_rows = []
-        for mandal, grp in view_sch_df.groupby("Mandal"):
-            ent = int(grp["Total_Subject_Entries"].sum())
-            b = int(grp["Total_0_9"].sum())
-            r_cnt = int(grp["Total_10_16"].sum())
-            s = int(grp["Total_17_20"].sum())
-            row = {
-                "Mandal": mandal,
-                "Schools": len(grp),
-                "Total Students": int(grp["Total Students"].sum()),
-                "Total_0_9": b,
-                "Total_10_16": r_cnt,
-                "Total_17_20": s,
-                "Blooming_Pct": round(b / ent * 100, 1) if ent > 0 else 0.0,
-                "Shining_Pct": round(s / ent * 100, 1) if ent > 0 else 0.0,
-            }
-            for _, sshort in SUBJECTS:
-                sb = int(grp[f"{sshort}_0_9"].sum())
-                st_tot = sb + int(grp[f"{sshort}_10_16"].sum()) + int(grp[f"{sshort}_17_20"].sum())
-                row[f"{sshort}_0_9_pct"] = round(sb / st_tot * 100, 1) if st_tot > 0 else 0.0
-            agg_rows.append(row)
-
-        mandal_df = pd.DataFrame(agg_rows).sort_values("Blooming_Pct", ascending=False).reset_index(drop=True)
-        st.markdown("#### 2. Mandal-wise Unique Schools Abstract")
-        st.dataframe(mandal_df, use_container_width=True, hide_index=True)
-
-        m_pdf = SlipTestMandalPDF(report_date_str=date_str, title_suffix=f"{sel_div} | {sel_mandal}")
-        m_pdf.add_rows(mandal_df)
-        st.download_button(
-            label="Download Mandal-wise Slip Test Analysis PDF",
-            data=bytes(m_pdf.output()),
-            file_name=f"WG_Slip_Test_Mandal_Abstract_{sel_div.replace(' ', '_')}_{date_str}.pdf",
-            mime="application/pdf",
+        st.markdown("#### 2. Which Schools Need Focus (Sorted by Blooming % High to Low)")
+        st.dataframe(
+            view_sch_df.sort_values("Blooming_Pct", ascending=False)[
+                ["Division", "Mandal", "School Code", "School Name", "Total Students", "Tests_Conducted", "Blooming_Pct", "Rising_Pct", "Shining_Pct"]
+            ],
+            use_container_width=True,
+            hide_index=True,
         )
 
     except Exception as e:
