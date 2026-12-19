@@ -24,22 +24,35 @@ def _num(val):
         return 0
 
 
-def _clean_date(val):
+def _parse_dt(val):
     if pd.isna(val):
-        return ""
+        return None
     s = str(val).strip()
     if not s or s.upper() in ["NAN", "NONE", "NAT"]:
-        return ""
+        return None
+    s_date = s.split(" ")[0]
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%y"):
+        try:
+            return datetime.strptime(s_date, fmt)
+        except Exception:
+            continue
     try:
-        if "-" in s and len(s.split("-")[0]) == 4:
-            dt = pd.to_datetime(s, format="%Y-%m-%d", errors="coerce")
-        else:
-            dt = pd.to_datetime(s, dayfirst=True, errors="coerce")
+        dt = pd.to_datetime(s_date, dayfirst=True, errors="coerce")
         if pd.notna(dt):
-            return dt.strftime("%d-%m-%Y")
+            return dt.to_pydatetime()
     except Exception:
         pass
-    return s.split(" ")[0]
+    return None
+
+
+def _clean_date(val):
+    dt = _parse_dt(val)
+    return dt.strftime("%Y-%m-%d") if dt else ""
+
+
+def _display_date(iso_str):
+    dt = _parse_dt(iso_str)
+    return dt.strftime("%d-%m-%Y") if dt else str(iso_str)
 
 
 def _read_slip_test_excel(up_file):
@@ -112,13 +125,27 @@ def _read_slip_test_excel(up_file):
     return pd.DataFrame(rows)
 
 
+def _build_master_schedule(raw_df):
+    """Detects every (Date, Subject) conducted across the district so missing entries show as Pending."""
+    schedule = []
+    for d_str in sorted([d for d in raw_df["Date"].unique().tolist() if d]):
+        d_grp = raw_df[raw_df["Date"] == d_str]
+        # Pick the subject(s) that actually had marks entered on this date across schools
+        conducted = []
+        for subj_full, subj_short in SUBJECTS:
+            if d_grp[f"{subj_short}_ENT"].sum() > 0:
+                conducted.append((d_str, subj_full, subj_short))
+        if conducted:
+            schedule.extend(conducted)
+    return schedule
+
+
 def _aggregate_unique_schools_avg(raw_df):
     """Groups multi-date rows into UNIQUE SCHOOLS using INTEGER AVERAGES per exam and mode() for Total Students."""
     sch_rows = []
     for code, grp in raw_df.groupby("School Code", sort=False):
         first_r = grp.iloc[0]
 
-        # Fix: Use mode() instead of max() to avoid outlier/doubled roll values (e.g., 324 instead of 162)
         roll_vals = grp["Total Students"][grp["Total Students"] > 0]
         tot_roll = int(roll_vals.mode().iloc[0]) if not roll_vals.empty else 0
 
@@ -132,7 +159,7 @@ def _aggregate_unique_schools_avg(raw_df):
             "Mandal": first_r["Mandal"],
             "Total Students": tot_roll,
             "Tests_Conducted": tests_count,
-            "Latest_Date": dates_list[-1] if dates_list else "-",
+            "Latest_Date": _display_date(dates_list[-1]) if dates_list else "-",
         }
 
         avg_b_list, avg_r_list, avg_s_list, avg_ent_list = [], [], [], []
@@ -184,9 +211,10 @@ def _aggregate_unique_schools_avg(raw_df):
 
 # ==================== 1. SCHOOL-WISE 2-PAGE REVIEW CARD ====================
 class SchoolSlipTestCardPDF(FPDF):
-    def __init__(self, report_date_str):
+    def __init__(self, report_date_str, master_schedule):
         super().__init__(orientation="L", unit="mm", format="A4")
         self.report_date_str = report_date_str
+        self.master_schedule = master_schedule
         self.set_auto_page_break(auto=False)
 
     def _draw_header_banner(self, row, page_num_label):
@@ -406,82 +434,101 @@ class SchoolSlipTestCardPDF(FPDF):
 
         self._draw_footer(row)
 
-        # ==================== PAGE 2: SINGLE UNIFIED TABLE (ALL DATES & SUBJECTS) ====================
+        # ==================== PAGE 2: CHRONOLOGICAL DATE-WISE TABLE (INCLUDES MISSING DATES AS PENDING) ====================
         self.add_page()
         self._draw_header_banner(row, "PAGE 2/2")
 
         self.set_font("Helvetica", "B", 9.2)
         self.set_text_color(20, 45, 85)
         self.set_xy(8, 38.5)
-        self.cell(281, 5.5, "4. DATE-WISE & SUBJECT-WISE SLIP TEST ANALYSIS (ALL SUBJECTS IN ONE TABLE)", ln=1)
+        self.cell(281, 5.5, "4. DATE-WISE & SUBJECT-WISE SLIP TEST ANALYSIS (CHRONOLOGICAL ORDER — INCLUDES PENDING DATES)", ln=1)
 
         cw, y_curr = self._draw_p2_table_header(45.0)
 
-        detail_rows = []
+        # Map school's actual entries by (ISO Date, Subject Short)
+        entry_map = {}
         for _, hr in school_history_df.iterrows():
-            d_str = str(hr["Date"])
+            d_iso = str(hr["Date"])
             for subj_full, subj_short in SUBJECTS:
                 ent = int(hr[f"{subj_short}_ENT"])
                 if ent > 0:
-                    b1 = int(hr[f"{subj_short}_0_9"])
-                    b2 = int(hr[f"{subj_short}_10_16"])
-                    b3 = int(hr[f"{subj_short}_17_20"])
-                    pend = max(0, tot_roll - ent)
-                    bp = round((b1 / ent * 100), 1)
-                    rp = round((b2 / ent * 100), 1)
-                    sp = round((b3 / ent * 100), 1)
-                    detail_rows.append((d_str, subj_full, b1, b2, b3, ent, pend, bp, rp, sp))
+                    entry_map[(d_iso, subj_short)] = (
+                        int(hr[f"{subj_short}_0_9"]),
+                        int(hr[f"{subj_short}_10_16"]),
+                        int(hr[f"{subj_short}_17_20"]),
+                        ent,
+                    )
 
-        def _sort_key(item):
-            try:
-                return (datetime.strptime(item[0], "%d-%m-%Y"), item[1])
-            except Exception:
-                return (datetime.min, item[1])
+        # Combine district master schedule + any school-specific entries, strictly sorted by Date
+        all_keys = set((d_iso, sshort) for d_iso, _, sshort in self.master_schedule) | set(entry_map.keys())
+        short_to_full = {s: f for f, s in SUBJECTS}
+        sorted_keys = sorted(all_keys, key=lambda x: (x[0], short_to_full.get(x[1], x[1])))
 
-        detail_rows.sort(key=_sort_key)
-
-        row_h_p2 = 7.2
-        if not detail_rows:
+        row_h_p2 = 7.0
+        if not sorted_keys:
             self.set_xy(8, y_curr)
             self.set_fill_color(250, 250, 252)
             self.set_text_color(120, 120, 120)
             self.set_font("Helvetica", "I", 8.5)
-            self.cell(281, 12, "No slip test marks entered for this school yet.", border=1, align="C", fill=True)
+            self.cell(281, 12, "No slip test schedule or marks found.", border=1, align="C", fill=True)
         else:
-            for idx_d, (d_str, sname, b1, b2, b3, ent, pend, bp, rp, sp) in enumerate(detail_rows):
+            for idx_d, (d_iso, sshort) in enumerate(sorted_keys):
                 if y_curr + row_h_p2 > 195:
                     self._draw_footer(row)
                     self.add_page()
                     self._draw_header_banner(row, "PAGE 2 (CONT.)")
                     cw, y_curr = self._draw_p2_table_header(39.0)
 
-                bg = (244, 248, 252) if idx_d % 2 == 0 else (255, 255, 255)
+                d_disp = _display_date(d_iso)
+                sname = short_to_full.get(sshort, sshort)
+                vals = entry_map.get((d_iso, sshort))
+
                 self.set_xy(8, y_curr)
-                self.set_fill_color(*bg)
+                if vals is None:
+                    # Missing / Not Entered date for this school -> Highlight in light red with full Roll as Pending!
+                    self.set_fill_color(255, 236, 236)
+                    self.set_text_color(160, 20, 20)
+                    self.set_font("Helvetica", "B", 7.8)
+                    self.cell(cw[0], row_h_p2, d_disp, border=1, align="C", fill=True)
+                    self.cell(cw[1], row_h_p2, f"  {sname}", border=1, align="L", fill=True)
+                    self.cell(cw[2], row_h_p2, "0", border=1, align="C", fill=True)
+                    self.cell(cw[3], row_h_p2, "0", border=1, align="C", fill=True)
+                    self.cell(cw[4], row_h_p2, "0", border=1, align="C", fill=True)
+                    self.cell(cw[5], row_h_p2, "0", border=1, align="C", fill=True)
+                    self.cell(cw[6], row_h_p2, str(tot_roll), border=1, align="C", fill=True)
+                    self.cell(cw[7] + cw[8] + cw[9], row_h_p2, "NOT ENTERED (PENDING)", border=1, align="C", fill=True)
+                else:
+                    b1, b2, b3, ent = vals
+                    pend = max(0, tot_roll - ent)
+                    bp = round((b1 / ent * 100), 1)
+                    rp = round((b2 / ent * 100), 1)
+                    sp = round((b3 / ent * 100), 1)
 
-                self.set_text_color(20, 25, 35)
-                self.set_font("Helvetica", "B", 8.0)
-                self.cell(cw[0], row_h_p2, d_str, border=1, align="C", fill=True)
-                self.cell(cw[1], row_h_p2, f"  {sname}", border=1, align="L", fill=True)
+                    bg = (244, 248, 252) if idx_d % 2 == 0 else (255, 255, 255)
+                    self.set_fill_color(*bg)
+                    self.set_text_color(20, 25, 35)
+                    self.set_font("Helvetica", "B", 8.0)
+                    self.cell(cw[0], row_h_p2, d_disp, border=1, align="C", fill=True)
+                    self.cell(cw[1], row_h_p2, f"  {sname}", border=1, align="L", fill=True)
 
-                self.set_text_color(185, 25, 25)
-                self.cell(cw[2], row_h_p2, str(b1), border=1, align="C", fill=True)
-                self.set_text_color(175, 95, 5)
-                self.cell(cw[3], row_h_p2, str(b2), border=1, align="C", fill=True)
-                self.set_text_color(15, 115, 50)
-                self.cell(cw[4], row_h_p2, str(b3), border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25)
+                    self.cell(cw[2], row_h_p2, str(b1), border=1, align="C", fill=True)
+                    self.set_text_color(175, 95, 5)
+                    self.cell(cw[3], row_h_p2, str(b2), border=1, align="C", fill=True)
+                    self.set_text_color(15, 115, 50)
+                    self.cell(cw[4], row_h_p2, str(b3), border=1, align="C", fill=True)
 
-                self.set_text_color(20, 25, 35)
-                self.cell(cw[5], row_h_p2, str(ent), border=1, align="C", fill=True)
-                self.set_text_color(185, 25, 25 if pend > 0 else 90)
-                self.cell(cw[6], row_h_p2, str(pend), border=1, align="C", fill=True)
+                    self.set_text_color(20, 25, 35)
+                    self.cell(cw[5], row_h_p2, str(ent), border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25 if pend > 0 else 90)
+                    self.cell(cw[6], row_h_p2, str(pend), border=1, align="C", fill=True)
 
-                self.set_text_color(185, 25, 25 if bp >= 25 else 35)
-                self.cell(cw[7], row_h_p2, f"{bp:.1f}%", border=1, align="C", fill=True)
-                self.set_text_color(175, 95, 5)
-                self.cell(cw[8], row_h_p2, f"{rp:.1f}%", border=1, align="C", fill=True)
-                self.set_text_color(15, 115, 50)
-                self.cell(cw[9], row_h_p2, f"{sp:.1f}%", border=1, align="C", fill=True)
+                    self.set_text_color(185, 25, 25 if bp >= 25 else 35)
+                    self.cell(cw[7], row_h_p2, f"{bp:.1f}%", border=1, align="C", fill=True)
+                    self.set_text_color(175, 95, 5)
+                    self.cell(cw[8], row_h_p2, f"{rp:.1f}%", border=1, align="C", fill=True)
+                    self.set_text_color(15, 115, 50)
+                    self.cell(cw[9], row_h_p2, f"{sp:.1f}%", border=1, align="C", fill=True)
 
                 y_curr += row_h_p2
 
@@ -654,7 +701,7 @@ def render_slip_test_analysis_tab():
     )
 
     if up_file is None:
-        st.info("Excel (.xlsx/.xls) leda CSV file upload cheyandi. Integer Averages (no decimals) & Page 2 Unified Date-wise Table tho School Cards & Mandal Review Cards generate avutayi.")
+        st.info("Excel (.xlsx/.xls) leda CSV file upload cheyandi. Chronological Dates Order & Pending Missing Dates tho School Cards & Mandal Review Cards generate avutayi.")
         return
 
     try:
@@ -663,6 +710,7 @@ def render_slip_test_analysis_tab():
             st.warning("Upload chesina file lo school data kanipinchaledu.")
             return
 
+        master_schedule = _build_master_schedule(raw_df)
         sch_df = _aggregate_unique_schools_avg(raw_df)
         unique_dates = sorted([d for d in raw_df["Date"].unique().tolist() if d])
 
@@ -729,7 +777,7 @@ def render_slip_test_analysis_tab():
                 sch_row = view_sch_df[view_sch_df["School Code"] == sel_code].iloc[0]
                 sch_hist = raw_df[raw_df["School Code"] == sel_code]
 
-                sc_pdf = SchoolSlipTestCardPDF(report_date_str=date_str)
+                sc_pdf = SchoolSlipTestCardPDF(report_date_str=date_str, master_schedule=master_schedule)
                 sc_pdf.add_school_card(sch_row, sch_hist)
                 safe_n = "".join(ch if ch.isalnum() or ch in (" ", "_") else "_" for ch in sch_row["School Name"]).strip().replace(" ", "_")
                 st.download_button(
@@ -743,7 +791,7 @@ def render_slip_test_analysis_tab():
             st.write(" ")
             st.write(" ")
             if st.button(f"Generate Master Bulk PDF ({len(view_sch_df)} Schools × 2 Pages)", key="btn_st_bulk"):
-                bulk_pdf = SchoolSlipTestCardPDF(report_date_str=date_str)
+                bulk_pdf = SchoolSlipTestCardPDF(report_date_str=date_str, master_schedule=master_schedule)
                 for _, r in view_sch_df.iterrows():
                     sch_hist = raw_df[raw_df["School Code"] == r["School Code"]]
                     bulk_pdf.add_school_card(r, sch_hist)
