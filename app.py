@@ -1086,17 +1086,17 @@ with tab1:
           )
           sg_b = (
               int(piv_b.loc[m_name, "STATE GOVT"])
-              if "STATE GOVT" in piv_b.columns and m_name in piv_b.index
+              if "STATE GOVT" in piv_b.columns and m_name in piv_s.index
               else 0
           )
           sg_g = (
               int(piv_g.loc[m_name, "STATE GOVT"])
-              if "STATE GOVT" in piv_g.columns and m_name in piv_g.index
+              if "STATE GOVT" in piv_b.columns and m_name in piv_b.index
               else 0
           )
           sg_r = (
               int(piv_r.loc[m_name, "STATE GOVT"])
-              if "STATE GOVT" in piv_r.columns and m_name in piv_r.index
+              if "STATE GOVT" in piv_r.columns and m_name in piv_s.index
               else 0
           )
 
@@ -1112,12 +1112,12 @@ with tab1:
           )
           ai_g = (
               int(piv_g.loc[m_name, "AIDED"])
-              if "AIDED" in piv_g.columns and m_name in piv_g.index
+              if "AIDED" in piv_g.columns and m_name in piv_b.index
               else 0
           )
           ai_r = (
               int(piv_r.loc[m_name, "AIDED"])
-              if "AIDED" in piv_r.columns and m_name in piv_r.index
+              if "AIDED" in piv_r.columns and m_name in piv_s.index
               else 0
           )
 
@@ -1133,12 +1133,12 @@ with tab1:
           )
           pr_g = (
               int(piv_g.loc[m_name, "PRIVATE"])
-              if "PRIVATE" in piv_g.columns and m_name in piv_g.index
+              if "PRIVATE" in piv_b.columns and m_name in piv_b.index
               else 0
           )
           pr_r = (
               int(piv_r.loc[m_name, "PRIVATE"])
-              if "PRIVATE" in piv_r.columns and m_name in piv_r.index
+              if "PRIVATE" in piv_r.columns and m_name in piv_b.index
               else 0
           )
 
@@ -1422,130 +1422,93 @@ with tab1:
         )
 
       # =========================================================================
-      # GOVT MANAGEMENT: MANDAL-WISE & CATEGORY-WISE ABSTRACT (SCHOOLS & ROLL)
+      # DISTRICT BREAKDOWN BY SCHOOL LEVEL (GOVT+AIDED vs PVT UNAIDED vs TOTAL)
       # =========================================================================
       st.markdown("---")
-      st.markdown(
-          "#### 🏛️ Govt Management: Mandal-wise & Category-wise Abstract"
-          " (Schools & Enrolment)"
-      )
+      st.markdown("#### 📊 Breakdown by School Level")
       st.caption(
-          "Primary (1-5), Upper Primary (1-8), High Schools (1-10 / 6-10) &"
-          " High School Plus (6-12) — State Govt Management (Codes: 10, 24,"
-          " 33, 34, 66)"
+          "District-level summary: Primary (1-5), Upper Primary (1-8), High"
+          " School (1-10 / 6-10) & High School Plus (6-12) — Govt. includes"
+          " Aided; Pvt. is Private Unaided only"
       )
 
-      df_govt_only = df_clean[
-          df_clean["Merged_Management"] == "STATE GOVT"
-      ].copy()
-
-      def get_govt_level(cat_code):
+      def get_school_level(cat_code):
         if cat_code == 1:
-          return "Primary (1-5)"
+          return "Primary"
         elif cat_code == 2:
-          return "Upper Primary (1-8)"
+          return "Upper Primary"
         elif cat_code in [6, 7]:
-          return "High School (1-10/6-10)"
+          return "High School"
         elif cat_code in [3, 5]:
           return "High School Plus (6-12)"
         return "Other"
 
-      df_govt_only["School_Level"] = df_govt_only["Category_Code"].apply(
-          get_govt_level
-      )
+      df_lvl = df_clean.copy()
+      df_lvl["School_Level"] = df_lvl["Category_Code"].apply(get_school_level)
 
-      govt_view_mode = st.radio(
-          "Select View:",
-          [
-              "📋 Mandal-wise Table (All Govt Combined)",
-              "🏫 Mandal-wise & Management-wise Table",
-          ],
-          horizontal=True,
-          key="govt_cat_view_mode",
+      # STATE GOVT + AIDED => Govt | PRIVATE => Pvt
+      df_lvl["Sector"] = np.where(
+          df_lvl["Merged_Management"].isin(["STATE GOVT", "AIDED"]),
+          "Govt",
+          np.where(df_lvl["Merged_Management"] == "PRIVATE", "Pvt", "Other"),
       )
 
       levels_order = [
-          "Primary (1-5)",
-          "Upper Primary (1-8)",
-          "High School (1-10/6-10)",
+          "Primary",
+          "Upper Primary",
+          "High School",
           "High School Plus (6-12)",
       ]
 
-      if govt_view_mode == "📋 Mandal-wise Table (All Govt Combined)":
-        grp_cols = [block_col]
-      else:
-        grp_cols = [block_col, mgmt_col]
-
-      piv_sch = df_govt_only.pivot_table(
-          index=grp_cols,
-          columns="School_Level",
-          values=udise_col,
-          aggfunc="count",
-          fill_value=0,
-      )
-      piv_enr = df_govt_only.pivot_table(
-          index=grp_cols,
-          columns="School_Level",
-          values=tot_col,
-          aggfunc="sum",
-          fill_value=0,
-      )
-
+      lvl_rows = []
       for lv in levels_order:
-        if lv not in piv_sch.columns:
-          piv_sch[lv] = 0
-        if lv not in piv_enr.columns:
-          piv_enr[lv] = 0
+        sub = df_lvl[df_lvl["School_Level"] == lv]
+        g_sub = sub[sub["Sector"] == "Govt"]
+        p_sub = sub[sub["Sector"] == "Pvt"]
 
-      rows_list = []
-      for idx_key in piv_sch.index:
-        if govt_view_mode == "📋 Mandal-wise Table (All Govt Combined)":
-          row_d = {"Mandal": idx_key}
-        else:
-          row_d = {"Mandal": idx_key[0], "Management": idx_key[1]}
+        g_sch = len(g_sub)
+        g_stu = int(g_sub[tot_col].sum())
+        p_sch = len(p_sub)
+        p_stu = int(p_sub[tot_col].sum())
 
-        tot_s = 0
-        tot_e = 0
-        for lv in levels_order:
-          s_cnt = int(piv_sch.loc[idx_key, lv])
-          e_cnt = int(piv_enr.loc[idx_key, lv])
-          row_d[f"{lv} - Sch"] = s_cnt
-          row_d[f"{lv} - Roll"] = e_cnt
-          tot_s += s_cnt
-          tot_e += e_cnt
+        lvl_rows.append({
+            "School Level": lv,
+            "Govt. Schools": g_sch,
+            "Govt. Students": g_stu,
+            "Pvt. Schools": p_sch,
+            "Pvt. Students": p_stu,
+            "Total Schools": g_sch + p_sch,
+            "Total Students": g_stu + p_stu,
+        })
 
-        row_d["Total Schools"] = tot_s
-        row_d["Total Roll"] = tot_e
-        rows_list.append(row_d)
-
-      govt_cat_df = pd.DataFrame(rows_list)
-      govt_cat_total = append_total_row(
-          govt_cat_df, label_col="Mandal", total_label="DISTRICT TOTAL"
+      lvl_df = pd.DataFrame(lvl_rows)
+      lvl_df_total = append_total_row(
+          lvl_df, label_col="School Level", total_label="Grand Total"
       )
 
-      st.dataframe(govt_cat_total, use_container_width=True, hide_index=True)
+      st.dataframe(lvl_df_total, use_container_width=True, hide_index=True)
 
-      col_gc1, col_gc2 = st.columns([1, 1])
-      with col_gc1:
-        gc_buf = io.BytesIO()
-        with pd.ExcelWriter(gc_buf, engine="openpyxl") as writer:
-          govt_cat_total.to_excel(
-              writer, index=False, sheet_name="Govt_Mandal_Level_Abstract"
+      col_lv1, col_lv2 = st.columns([1, 1])
+      with col_lv1:
+        lv_buf = io.BytesIO()
+        with pd.ExcelWriter(lv_buf, engine="openpyxl") as writer:
+          lvl_df_total.to_excel(
+              writer, index=False, sheet_name="Breakdown_by_School_Level"
           )
         st.download_button(
-            "📥 Download Govt Mandal & Category Abstract (Excel)",
-            data=gc_buf.getvalue(),
-            file_name="Govt_Mandal_Category_Wise_Abstract.xlsx",
+            "📥 Download School Level Breakdown (Excel)",
+            data=lv_buf.getvalue(),
+            file_name="District_Breakdown_by_School_Level.xlsx",
             use_container_width=True,
-            key="dl_govt_mandal_cat_excel",
+            key="dl_lvl_breakdown_excel",
         )
-      with col_gc2:
+      with col_lv2:
         render_print_button(
-            govt_cat_total,
-            report_title="GOVT MANAGEMENT - MANDAL & CATEGORY-WISE ABSTRACT",
+            lvl_df_total,
+            report_title="BREAKDOWN BY SCHOOL LEVEL",
             subtitle=(
-                "Primary (1-5) | Upper Primary (1-8) | HS (1-10/6-10) | HS Plus"
-                " (6-12)"
+                "Primary | Upper Primary | High School | High School Plus"
+                " (6-12) — Govt. (incl. Aided) vs Pvt. Unaided"
             ),
         )
 
