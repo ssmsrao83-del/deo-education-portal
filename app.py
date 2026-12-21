@@ -3386,10 +3386,11 @@ with tab6:
         importlib.reload(slip_test_analysis)
         slip_test_analysis.render_slip_test_analysis_tab()
 
-    with src_t3:
-        from school_profile import render_school_profile_tab
-        render_school_profile_tab(df_udise=df, df_cadre=df_cadre)
-
+ with src_t3:
+        import importlib
+        import school_profile
+        importlib.reload(school_profile)
+        school_profile.render_school_profile_tab(df_udise=df, df_cadre=df_cadre)
 # ==============================================================================
 # ----------------------- TAB 7: DISTRICT PROFILE ------------------------------
 # ==============================================================================
