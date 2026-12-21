@@ -32,7 +32,7 @@ def _clean_code(val):
 
 
 def _read_best_sheet(actual_path, preferred_sheet=None, keywords=("APPEARED", "PASSED", "UDISE", "SCHOOL", "LEAP", "DOWNLOAD")):
-    """Reads all sheets if needed and picks the sheet & header row containing the most keywords."""
+    """Reads all sheets and picks the sheet & header row containing the most keywords."""
     try:
         xls = pd.ExcelFile(actual_path)
         sheets_to_try = [preferred_sheet] if (preferred_sheet and preferred_sheet in xls.sheet_names) else xls.sheet_names
@@ -41,11 +41,11 @@ def _read_best_sheet(actual_path, preferred_sheet=None, keywords=("APPEARED", "P
         best_sheet = None
 
         for sh in sheets_to_try:
-            raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=10)
+            raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=12)
             hdr_idx = 0
             max_kw = -1
             for i in range(len(raw)):
-                row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
+                row_str = " ".join([str(x).upper() for x in raw.iloc[i].values if pd.notna(x)])
                 kw_hits = sum(1 for k in keywords if k in row_str)
                 if kw_hits > max_kw:
                     max_kw = kw_hits
@@ -59,6 +59,93 @@ def _read_best_sheet(actual_path, preferred_sheet=None, keywords=("APPEARED", "P
         return best_df, best_sheet
     except Exception:
         return None, None
+
+
+def _load_ssc_2026(actual_path):
+    """Handles 2-row merged header in SSC REVIEW MASTER sheet."""
+    if not actual_path:
+        return None, None
+    try:
+        xls = pd.ExcelFile(actual_path)
+        sh = "SSC REVIEW MASTER" if "SSC REVIEW MASTER" in xls.sheet_names else xls.sheet_names[0]
+        raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=10)
+        # Find the row containing 'UDISE CODE' and 'SSC - 2026 RESULT'
+        top_idx = 0
+        for i in range(len(raw)):
+            row_str = " ".join([str(x).upper() for x in raw.iloc[i].values if pd.notna(x)])
+            if "UDISE" in row_str and "SCHOOL" in row_str:
+                top_idx = i
+                break
+
+        df_26 = pd.read_excel(actual_path, sheet_name=sh, header=[top_idx, top_idx + 1])
+        merged_cols = []
+        last_l0 = ""
+        for l0, l1 in df_26.columns:
+            s0 = " ".join(str(l0).replace("\n", " ").split()).strip()
+            s1 = " ".join(str(l1).replace("\n", " ").split()).strip()
+            if s0 and "UNNAMED" not in s0.upper() and s0.upper() != "NAN":
+                last_l0 = s0
+            if s1 and "UNNAMED" not in s1.upper() and s1.upper() != "NAN":
+                col_name = f"{last_l0} | {s1}" if last_l0 else s1
+            else:
+                col_name = last_l0 if last_l0 else s0
+            merged_cols.append(col_name)
+        df_26.columns = merged_cols
+        return df_26, sh
+    except Exception:
+        return _read_best_sheet(actual_path)
+
+
+def _extract_ssc_2026_row(df_26, school_name, udise_code=None):
+    if df_26 is None or df_26.empty:
+        return None
+    cols_u = {c: str(c).upper() for c in df_26.columns}
+    udise_col = next((c for c, cu in cols_u.items() if "UDISE" in cu), None)
+    name_col = next((c for c, cu in cols_u.items() if "SCHOOL NAME" in cu or "SCHOOL" in cu), None)
+
+    # Prefer columns explicitly under SSC - 2026 RESULT
+    ssc_group = [(c, cu) for c, cu in cols_u.items() if "SSC" in cu and "2026" in cu]
+    search_pool = ssc_group if ssc_group else list(cols_u.items())
+
+    app_col = next((c for c, cu in search_pool if any(k in cu for k in ["APPEARED", "APP"]) and "%" not in cu), None)
+    pass_col = next((c for c, cu in search_pool if any(k in cu for k in ["PASSED", "PASS"]) and "%" not in cu and "PERCENT" not in cu), None)
+    pct_col = next((c for c, cu in search_pool if "%" in cu or "PERCENT" in cu), None)
+
+    match = pd.DataFrame()
+    if udise_code and udise_col:
+        target_u = _clean_code(udise_code)
+        if target_u:
+            match = df_26[df_26[udise_col].apply(_clean_code) == target_u]
+    if match.empty and name_col and school_name:
+        target_n = _norm_text(school_name)
+        match = df_26[df_26[name_col].apply(_norm_text) == target_n]
+    if match.empty and name_col and school_name:
+        tokens = [
+            t for t in str(school_name).upper().split()
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
+        ]
+        if tokens:
+            def score(s):
+                su = str(s).upper()
+                return sum(1 for t in tokens if t in su)
+            scores = df_26[name_col].apply(score)
+            best_idx = scores.idxmax()
+            if scores.loc[best_idx] >= max(1, len(tokens) - 1):
+                match = df_26.loc[[best_idx]]
+
+    if match.empty:
+        return None
+    r = match.iloc[0]
+    appeared = int(pd.to_numeric(r[app_col], errors="coerce") or 0) if app_col else 0
+    passed = int(pd.to_numeric(r[pass_col], errors="coerce") or 0) if pass_col else 0
+    if pct_col:
+        raw_pct = pd.to_numeric(r[pct_col], errors="coerce")
+        pct = float(raw_pct) if pd.notnull(raw_pct) else 0.0
+        if 0 < pct <= 1.0:
+            pct = pct * 100
+    else:
+        pct = round((passed / appeared) * 100, 2) if appeared > 0 else 0.0
+    return {"appeared": appeared, "passed": passed, "pct": f"{pct:.2f}%"}
 
 
 def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
@@ -115,7 +202,7 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
 
 
 def _lookup_leap_downloads(udise_code, school_name):
-    """Read LEAP app download count from LEAP DOWNLOADS ABSTRACT.xlsx across all sheets."""
+    """Skip title row in LEAP DOWNLOADS ABSTRACT.xlsx and read actual header row."""
     fname = _find_file("LEAP DOWNLOADS ABSTRACT.xlsx")
     if not fname:
         return None, None, []
@@ -123,34 +210,51 @@ def _lookup_leap_downloads(udise_code, school_name):
     target_u = _clean_code(udise_code)
     target_n = _norm_text(school_name)
 
-    df_l, sh_name = _read_best_sheet(
-        fname,
-        keywords=("UDISE", "SCHOOL", "LEAP", "DOWNLOAD", "INSTALLED", "COUNT", "REGISTERED")
-    )
-    if df_l is None or df_l.empty:
+    try:
+        xls = pd.ExcelFile(fname)
+        best_df, best_sh, best_hits = None, None, -1
+        for sh in xls.sheet_names:
+            raw = pd.read_excel(fname, sheet_name=sh, header=None, nrows=12)
+            for i in range(len(raw)):
+                vals = [str(x).upper() for x in raw.iloc[i].values if pd.notna(x)]
+                # Skip single-cell title rows
+                if len(vals) < 3:
+                    continue
+                row_str = " ".join(vals)
+                hits = sum(1 for k in ("UDISE", "SCHOOL", "MANDAL", "LEAP", "DOWNLOAD", "INSTALLED", "COUNT", "ROLL", "STUDENT") if k in row_str)
+                if hits > best_hits:
+                    best_hits = hits
+                    best_sh = sh
+                    df_tmp = pd.read_excel(fname, sheet_name=sh, skiprows=i)
+                    df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
+                    best_df = df_tmp
+
+        if best_df is None or best_df.empty:
+            return None, fname, []
+
+        cols = list(best_df.columns)
+        leap_col = next(
+            (c for c in cols if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "REGISTERED", "ACTIVE", "USER"]) and "%" not in c.upper()),
+            None,
+        )
+        if not leap_col:
+            return None, f"{fname} ({best_sh})", cols
+
+        u_col = next((c for c in cols if "UDISE" in c.upper()), None)
+        s_col = next((c for c in cols if "SCHOOL" in c.upper()), None)
+
+        m = pd.DataFrame()
+        if u_col and target_u:
+            m = best_df[best_df[u_col].apply(_clean_code) == target_u]
+        if m.empty and s_col and target_n:
+            m = best_df[best_df[s_col].apply(_norm_text) == target_n]
+        if not m.empty:
+            val = pd.to_numeric(m.iloc[0][leap_col], errors="coerce")
+            if pd.notnull(val):
+                return int(val), f"{fname} ({best_sh})", cols
+        return None, f"{fname} ({best_sh})", cols
+    except Exception:
         return None, fname, []
-
-    cols = list(df_l.columns)
-    leap_col = next(
-        (c for c in cols if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "REGISTERED", "ACTIVE", "USER"]) and "%" not in c.upper()),
-        None,
-    )
-    if not leap_col:
-        return None, fname, cols
-
-    u_col = next((c for c in cols if "UDISE" in c.upper()), None)
-    s_col = next((c for c in cols if "SCHOOL" in c.upper()), None)
-
-    m = pd.DataFrame()
-    if u_col and target_u:
-        m = df_l[df_l[u_col].apply(_clean_code) == target_u]
-    if m.empty and s_col and target_n:
-        m = df_l[df_l[s_col].apply(_norm_text) == target_n]
-    if not m.empty:
-        val = pd.to_numeric(m.iloc[0][leap_col], errors="coerce")
-        if pd.notnull(val):
-            return int(val), f"{fname} ({sh_name})", cols
-    return None, fname, cols
 
 
 def _set_cell_bg(cell, fill_hex):
@@ -472,18 +576,18 @@ def render_school_profile_tab(df_udise, df_cadre):
                 work = int(pd.to_numeric(cr[wc_tot], errors="coerce") or 0) if wc_tot else 0
                 vac = int(pd.to_numeric(cr[vc_tot], errors="coerce") or 0) if vc_tot else 0
 
-    # SSC 2023-24, 2024-25, 2025-26 (smart multi-sheet reader)
+    # SSC 2023-24, 2024-25, 2025-26
     p24 = _find_file("SSC 2024 RESULT.xls")
     p25 = _find_file("SSC 2025 RESULT.xls")
     p26 = _find_file("SSC_2026_RESULT.xlsx")
 
     df_24, sh24 = _read_best_sheet(p24, "GOVT SCHOOL WISE ABST") if p24 else (None, None)
     df_25, sh25 = _read_best_sheet(p25, "% Wise Govt. Mgt. Schools") if p25 else (None, None)
-    df_26, sh26 = _read_best_sheet(p26) if p26 else (None, None)
+    df_26, sh26 = _load_ssc_2026(p26)
 
     r24 = _extract_ssc_row(df_24, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
     r25 = _extract_ssc_row(df_25, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    r26 = _extract_ssc_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
+    r26 = _extract_ssc_2026_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
 
     # Auto-lookup LEAP downloads
     auto_leap, leap_src, leap_cols = _lookup_leap_downloads(sel_udise, school_name)
@@ -495,7 +599,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     )
 
     with st.expander("🛠️ Data Check (SSC 2026 & LEAP File Columns)", expanded=False):
-        st.write("**SSC 2026 Sheet:**", sh26, "| **Columns:**", list(df_26.columns) if df_26 is not None else "File not found")
+        st.write("**SSC 2026 Sheet:**", sh26, "| **Columns:**", list(df_26.columns)[:16] if df_26 is not None else "File not found")
         st.write("**SSC 2026 Matched:**", r26)
         st.write("**LEAP File:**", leap_src or "Not found", "| **Columns:**", leap_cols)
 
