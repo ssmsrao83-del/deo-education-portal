@@ -392,4 +392,7 @@ def render_district_profile_page(
         st.markdown("""
         * **Shining Stars 2026:** 127 students awarded ₹20,000 each (**₹25.40 Lakhs**).
         * **GFLN:** 1,180 schools | **99.47%** completion | Sky level: 17,589 → 25,706.
-        * **Thall
+        * **Thalliki Vandanam (2026–27):** **₹294.54 Cr** (2,26,566 students).
+        * **MDM:** 1,379 schools | 84,360 students | **78.65%** attendance | Meals **98.10%** | Eggs **98.09%** | Ragi Java **94.19%**.
+        * **Achievements:** TAMASHIELD (32nd NCSC), 2 NCERT National Science Fair projects, 1 SISF 2026, 2 New Delhi Tour students, 5 Sports Schools of Excellence.
+        """)
