@@ -198,53 +198,101 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
     return {"appeared": appeared, "passed": passed, "pct": f"{pct:.2f}%"}
 
 
-def _load_sa1_cat_df(actual_path):
-    """Loads STARS sheet from REVIEW REPORT.xlsx (or scans for D-1 / BLOOMING)."""
+def _load_sa1_sheets(actual_path):
+    """Loads BOTH STARS (school summary) and SA 1-MARKS (student-wise marks) from REVIEW REPORT.xlsx."""
     if not actual_path:
-        return None, None, []
+        return None, None, None, []
     try:
         xls = pd.ExcelFile(actual_path)
         all_sheets = list(xls.sheet_names)
+        df_stars, df_marks, sa1_sh = None, None, None
+
         if "STARS" in all_sheets:
-            df_tmp = pd.read_excel(actual_path, sheet_name="STARS")
-            df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
-            return df_tmp, "STARS", all_sheets
+            df_stars = pd.read_excel(actual_path, sheet_name="STARS")
+            df_stars.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_stars.columns]
+            sa1_sh = "STARS"
 
-        best_df, best_sh, best_score = None, None, -1
-        kw_list = ("GRADE A", "GRADE B", "GRADE C", "D-1", "D1", "D-2", "D-3", "D-4", "D-5", "BLOOMING", "SHINING", "RISING")
-        for sh in all_sheets:
-            if "SA1 ANALYSIS" in sh.upper():
-                continue
-            raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=12)
-            for i in range(len(raw)):
-                row_str = " ".join([str(x).upper() for x in raw.iloc[i].values if pd.notna(x)])
-                score = sum(1 for k in kw_list if k in row_str)
-                if score > best_score:
-                    best_score, best_sh = score, sh
-                    df_tmp = pd.read_excel(actual_path, sheet_name=sh, skiprows=i)
-                    df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
-                    best_df = df_tmp
-        return best_df, best_sh, all_sheets
+        marks_sh = next((s for s in all_sheets if "SA 1-MARKS" in s.upper() or "SA1-MARKS" in s.upper() or "MARKS" in s.upper()), None)
+        if marks_sh:
+            df_marks = pd.read_excel(actual_path, sheet_name=marks_sh)
+            df_marks.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_marks.columns]
+
+        return df_stars, df_marks, sa1_sh, all_sheets
     except Exception:
-        return None, None, []
+        return None, None, None, []
 
 
-def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
-    subjects = [
-        "1st Language (Telugu)", "2nd Language (Hindi)", "English",
-        "Mathematics", "General Science", "Social Studies", "Sanskrit / Composite"
+def _compute_subject_wise_from_marks(df_marks, school_name, udise_code=None):
+    """Computes D-1, D-2..D-4, and D-5 subject-wise counts directly from SA 1-MARKS sheet."""
+    subj_pairs = [
+        ("1st Language (Telugu)", "FIRST LANGUAGE", "PASS/FAIL"),
+        ("2nd Language (Hindi)", "SECOND LANGUAGE", "PASS/FAIL.1"),
+        ("English", "ENGLISH", "PASS/FAIL.2"),
+        ("Mathematics", "MATHEMATICS", "PASS/FAIL.3"),
+        ("General Science", "SCIENCE", "PASS/FAIL.4"),
+        ("Social Studies", "SOCIAL STUDIES", "PASS/FAIL.5"),
+        ("Sanskrit / Composite", "SANSKRIT", "PASS/FAIL.6"),
     ]
-    zero_subj = {s: 0 for s in subjects}
+    d1_subj = {lbl: 0 for lbl, _, _ in subj_pairs}
+    d24_subj = {lbl: 0 for lbl, _, _ in subj_pairs}
+    d5_subj = {lbl: 0 for lbl, _, _ in subj_pairs}
+
+    if df_marks is None or df_marks.empty:
+        return d1_subj, d24_subj, d5_subj
+
+    cols_u = {c: str(c).upper() for c in df_marks.columns}
+    code_col = next((c for c, cu in cols_u.items() if "SCHOOL_CODE" in cu or "UDISE" in cu or "SCHOOL CODE" in cu), None)
+    name_col = next((c for c, cu in cols_u.items() if "SCHOOL_NAME" in cu or "SCHOOL NAME" in cu), None)
+
+    sub = pd.DataFrame()
+    if udise_code and code_col:
+        target_u = _clean_code(udise_code)
+        if target_u:
+            sub = df_marks[df_marks[code_col].apply(_clean_code) == target_u]
+    if sub.empty and name_col and school_name:
+        target_n = _norm_text(school_name)
+        sub = df_marks[df_marks[name_col].apply(_norm_text) == target_n]
+
+    if sub.empty:
+        return d1_subj, d24_subj, d5_subj
+
+    for _, row in sub.iterrows():
+        fails = []
+        low_pass = []
+        for lbl, mcol, pfcol in subj_pairs:
+            if mcol not in sub.columns or pfcol not in sub.columns:
+                continue
+            m = pd.to_numeric(row[mcol], errors="coerce")
+            pf = str(row[pfcol]).strip().upper() if pd.notna(row[pfcol]) else ""
+            if pf == "FAIL":
+                fails.append(lbl)
+            elif pf == "PASS" and pd.notna(m) and 35 <= m <= 44:
+                low_pass.append(lbl)
+        nf = len(fails)
+        if nf == 1:
+            d1_subj[fails[0]] += 1
+        elif nf >= 2:
+            for f in fails:
+                d24_subj[f] += 1
+        elif nf == 0 and len(low_pass) > 0:
+            for lp in low_pass:
+                d5_subj[lp] += 1
+
+    return d1_subj, d24_subj, d5_subj
+
+
+def _extract_sa1_categorisation(df_stars, df_marks, school_name, udise_code=None):
+    d1_subj, d24_subj, d5_subj = _compute_subject_wise_from_marks(df_marks, school_name, udise_code=udise_code)
     empty_cat = {
         "total": 0, "a": 0, "b": 0, "c": 0,
         "d1": 0, "d2": 0, "d3": 0, "d4": 0, "d5": 0,
         "shining": 0, "rising": 0, "blooming": 0, "blooming_pct": "0.00%",
-        "d1_subj": dict(zero_subj), "d24_subj": dict(zero_subj), "d5_subj": dict(zero_subj),
+        "d1_subj": d1_subj, "d24_subj": d24_subj, "d5_subj": d5_subj,
     }
-    if df_sa1 is None or df_sa1.empty:
+    if df_stars is None or df_stars.empty:
         return empty_cat
 
-    cols_u = {c: str(c).upper() for c in df_sa1.columns}
+    cols_u = {c: str(c).upper() for c in df_stars.columns}
     udise_col = next((c for c, cu in cols_u.items() if "UDISE" in cu or "SCHOOL CODE" in cu), None)
     name_col = next((c for c, cu in cols_u.items() if "SCHOOL NAME" in cu or "SCHOOL" in cu), None)
 
@@ -252,20 +300,20 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
     if udise_code and udise_col:
         target_u = _clean_code(udise_code)
         if target_u:
-            match = df_sa1[df_sa1[udise_col].apply(_clean_code) == target_u]
+            match = df_stars[df_stars[udise_col].apply(_clean_code) == target_u]
     if match.empty and name_col and school_name:
         target_n = _norm_text(school_name)
-        match = df_sa1[df_sa1[name_col].apply(_norm_text) == target_n]
+        match = df_stars[df_stars[name_col].apply(_norm_text) == target_n]
     if match.empty and name_col and school_name:
         tokens = [
             t for t in str(school_name).upper().split()
             if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
         ]
         if tokens:
-            scores = df_sa1[name_col].apply(lambda s: sum(1 for t in tokens if t in str(s).upper()))
+            scores = df_stars[name_col].apply(lambda s: sum(1 for t in tokens if t in str(s).upper()))
             best_idx = scores.idxmax()
             if scores.loc[best_idx] >= max(1, len(tokens) - 1):
-                match = df_sa1.loc[[best_idx]]
+                match = df_stars.loc[[best_idx]]
 
     if match.empty:
         return empty_cat
@@ -273,7 +321,7 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
     r = match.iloc[0]
 
     def _exact_num(col_name):
-        for c in df_sa1.columns:
+        for c in df_stars.columns:
             if str(c).strip().upper() == col_name.upper():
                 v = pd.to_numeric(r[c], errors="coerce")
                 if pd.notnull(v):
@@ -288,20 +336,16 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
                     return int(v)
         return 0
 
-    # Exact match for STARS sheet columns ("A", "B", "C") with fallback
-    a_val = _exact_num("A") or _find_num("GRADE A", "GRADE-A", "GR A", exclude_any=("TOTAL", "%"))
-    b_val = _exact_num("B") or _find_num("GRADE B", "GRADE-B", "GR B", exclude_any=("TOTAL", "%"))
-    c_val = _exact_num("C") or _find_num("GRADE C", "GRADE-C", "GR C", exclude_any=("TOTAL", "%"))
-    d1_val = _exact_num("D-1") or _find_num("D-1", "D1", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "COMP", "%"))
-    d2_val = _exact_num("D-2") or _find_num("D-2", "D2", exclude_any=("TO D", "TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d3_val = _exact_num("D-3") or _find_num("D-3", "D3", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d4_val = _exact_num("D-4") or _find_num("D-4", "D4", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d5_val = _exact_num("D-5") or _find_num("D-5", "D5", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    a_val = _exact_num("A")
+    b_val = _exact_num("B")
+    c_val = _exact_num("C")
+    d1_val = _exact_num("D-1")
+    d2_val = _exact_num("D-2")
+    d3_val = _exact_num("D-3")
+    d4_val = _exact_num("D-4")
+    d5_val = _exact_num("D-5")
 
-    total_val = _exact_num("Total Students") or _find_num("TOTAL", "APPEARED", "ROLL", exclude_any=("BLOOM", "D-1", "D-2", "D-5", "%"))
-    if total_val == 0:
-        total_val = a_val + b_val + c_val + d1_val + d2_val + d3_val + d4_val + d5_val
-
+    total_val = _exact_num("Total Students") or (a_val + b_val + c_val + d1_val + d2_val + d3_val + d4_val + d5_val)
     shining_val = _find_num("SHINING STARS", "SHINING", exclude_any=("%",))
     if shining_val == 0:
         shining_val = a_val
@@ -320,9 +364,9 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
         "d1": d1_val, "d2": d2_val, "d3": d3_val, "d4": d4_val, "d5": d5_val,
         "shining": shining_val, "rising": rising_val, "blooming": blooming_val,
         "blooming_pct": bloom_pct,
-        "d1_subj": dict(zero_subj),
-        "d24_subj": dict(zero_subj),
-        "d5_subj": dict(zero_subj),
+        "d1_subj": d1_subj,
+        "d24_subj": d24_subj,
+        "d5_subj": d5_subj,
     }
 
 
@@ -692,7 +736,6 @@ def _build_school_profile_docx(data):
     p_gap = doc.add_paragraph()
     p_gap.paragraph_format.space_after = Pt(4)
 
-    # 3 side-by-side subject tables inside a borderless outer 1x3 layout table
     outer = doc.add_table(rows=1, cols=3)
     outer.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_fixed_widths(outer, [2.39, 2.39, 2.39])
@@ -857,7 +900,7 @@ def _build_school_profile_docx(data):
 
 def _extract_school_payload(
     u_row, df_udise, udise_col, school_col, tot_col, sel_mandal,
-    df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col,
+    df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col,
     est_year="", hm_name="", smc_ch="", tv25_m="", tv25_a="", tv26_m="", tv26_a="",
     classrooms="", sci_lab="YES", comp_lab="YES", pal_lab="", leap_override=None,
     sa1_cat_override=None, achievements=None
@@ -904,7 +947,7 @@ def _extract_school_payload(
     r25 = _extract_ssc_row(df_25, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
     r26 = _extract_ssc_2026_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
 
-    auto_sa1_cat = _extract_sa1_categorisation(df_sa1, school_name, udise_code=sel_udise)
+    auto_sa1_cat = _extract_sa1_categorisation(df_stars, df_marks, school_name, udise_code=sel_udise)
     sa1_cat = sa1_cat_override if sa1_cat_override is not None else auto_sa1_cat
 
     auto_leap = _get_leap_value(df_leap, leap_col, leap_u_col, leap_s_col, sel_udise, school_name)
@@ -952,14 +995,14 @@ def _extract_school_payload(
 
 def _build_mandal_zip(
     m_schools, df_udise, udise_col, school_col, tot_col, sel_mandal,
-    df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col
+    df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col
 ):
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for _, u_row in m_schools.iterrows():
             payload = _extract_school_payload(
                 u_row, df_udise, udise_col, school_col, tot_col, sel_mandal,
-                df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col
+                df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col
             )
             docx_bytes = _build_school_profile_docx(payload)
             safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", payload["school_name"]).strip("_")
@@ -972,7 +1015,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     st.subheader("🏫 High School Profile Generator (Word .docx)")
     st.caption(
         "Auto-fills UDISE Roll, Cadre Strength (S/W/V), 3-Year SSC Results "
-        "(2023-24, 2024-25, 2025-26), SA-1 Categorisation (Shining / Rising / Blooming & D-1 to D-5), SRKVM Kits, and LEAP App Downloads."
+        "(2023-24, 2024-25, 2025-26), SA-1 Categorisation (Shining / Rising / Blooming & Subject-wise D-1 to D-5), SRKVM Kits, and LEAP App Downloads."
     )
 
     if df_udise is None:
@@ -1005,7 +1048,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     df_24, _ = _read_best_sheet(p24, "GOVT SCHOOL WISE ABST") if p24 else (None, None)
     df_25, _ = _read_best_sheet(p25, "% Wise Govt. Mgt. Schools") if p25 else (None, None)
     df_26, _ = _load_ssc_2026(p26)
-    df_sa1, sa1_sh, sa1_all_sheets = _load_sa1_cat_df(psa1) if psa1 else (None, None, [])
+    df_stars, df_marks, sa1_sh, sa1_all_sheets = _load_sa1_sheets(psa1) if psa1 else (None, None, None, [])
     df_leap, leap_src, leap_col, leap_u_col, leap_s_col = _load_leap_df()
 
     sel_udise = sel_sch_label.split("(")[-1].replace(")", "").strip()
@@ -1013,7 +1056,7 @@ def render_school_profile_tab(df_udise, df_cadre):
 
     base_payload = _extract_school_payload(
         u_row, df_udise, udise_col, school_col, tot_col, sel_mandal,
-        df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col
+        df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col
     )
     school_name = base_payload["school_name"]
     final_total_roll = base_payload["total_roll"]
@@ -1023,13 +1066,12 @@ def render_school_profile_tab(df_udise, df_cadre):
     st.info(
         f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM): **{final_total_roll}**"
         + (f" | LEAP: **{default_leap}**" if base_payload["auto_leap"] is not None else "")
-        + (f" | SA-1 (`{sa1_sh}`): Shining **{ac['shining']}**, Rising **{ac['rising']}**, Blooming **{ac['blooming']}**" if psa1 else "")
+        + (f" | SA-1 (`{sa1_sh}` + `SA 1-MARKS`): Shining **{ac['shining']}**, Rising **{ac['rising']}**, Blooming **{ac['blooming']}**" if psa1 else "")
     )
 
     with st.expander("🛠️ SA-1 Data Check (REVIEW REPORT.xlsx)", expanded=False):
         st.write("**All Sheets:**", sa1_all_sheets)
-        st.write("**Selected Sheet:**", sa1_sh)
-        st.write("**Columns:**", list(df_sa1.columns) if df_sa1 is not None else [])
+        st.write("**STARS loaded:**", df_stars is not None, "| **SA 1-MARKS loaded:**", df_marks is not None)
         st.write("**Extracted:**", ac)
 
     with st.expander("✏️ Fill / Edit Manual Details (HM, SMC, Talliki Vandanam, SA-1, Infrastructure, LEAP, Achievements)", expanded=True):
@@ -1094,7 +1136,7 @@ def render_school_profile_tab(df_udise, df_cadre):
 
     final_payload = _extract_school_payload(
         u_row, df_udise, udise_col, school_col, tot_col, sel_mandal,
-        df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col,
+        df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col,
         est_year=est_year, hm_name=hm_name, smc_ch=smc_ch,
         tv25_m=tv25_m, tv25_a=tv25_a, tv26_m=tv26_m, tv26_a=tv26_a,
         classrooms=classrooms, sci_lab=sci_lab, comp_lab=comp_lab, pal_lab=pal_lab,
@@ -1121,7 +1163,7 @@ def render_school_profile_tab(df_udise, df_cadre):
             with st.spinner(f"Generating {len(m_schools)} Word profiles for {sel_mandal}..."):
                 st.session_state[f"zip_{safe_mandal}"] = _build_mandal_zip(
                     m_schools, df_udise, udise_col, school_col, tot_col, sel_mandal,
-                    df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col
+                    df_cadre, df_24, df_25, df_26, df_stars, df_marks, df_leap, leap_col, leap_u_col, leap_s_col
                 )
         if f"zip_{safe_mandal}" in st.session_state:
             st.download_button(
