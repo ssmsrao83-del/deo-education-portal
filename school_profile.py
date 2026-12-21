@@ -200,21 +200,17 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
 
 
 def _load_sa1_cat_df(actual_path):
-    """Loads SA-1 categorisation sheet from REVIEW REPORT.xlsx (or similar file)."""
+    """Scans all sheets in REVIEW REPORT.xlsx for D-1 / GRADE A / BLOOMING categorisation (skipping SA1 ANALYSIS)."""
     if not actual_path:
-        return None, None
+        return None, None, []
     try:
         xls = pd.ExcelFile(actual_path)
-        # Prefer sheets mentioning SA-1 / CATEG / MISSION / HM
-        preferred_sheets = [
-            sh for sh in xls.sheet_names
-            if any(k in sh.upper() for k in ["SA-1", "SA1", "SA 1", "CATEG", "HM", "MISSION", "BLOOM"])
-        ]
-        sheets_to_scan = preferred_sheets if preferred_sheets else xls.sheet_names
-
+        all_sheets = list(xls.sheet_names)
         best_df, best_sh, best_score = None, None, -1
-        kw_list = ("UDISE", "SCHOOL", "GRADE A", "GRADE B", "D-1", "D1", "D-2", "D-5", "BLOOMING", "SHINING", "RISING")
-        for sh in sheets_to_scan:
+        kw_list = ("GRADE A", "GRADE B", "GRADE C", "D-1", "D1", "D-2", "D-3", "D-4", "D-5", "BLOOMING", "SHINING", "RISING")
+        for sh in all_sheets:
+            if "SA1 ANALYSIS" in sh.upper():
+                continue
             raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=12)
             for i in range(len(raw)):
                 row_str = " ".join([str(x).upper() for x in raw.iloc[i].values if pd.notna(x)])
@@ -224,9 +220,9 @@ def _load_sa1_cat_df(actual_path):
                     df_tmp = pd.read_excel(actual_path, sheet_name=sh, skiprows=i)
                     df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
                     best_df = df_tmp
-        return best_df, best_sh
+        return best_df, best_sh, all_sheets
     except Exception:
-        return None, None
+        return None, None, []
 
 
 def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
@@ -1017,7 +1013,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     df_24, _ = _read_best_sheet(p24, "GOVT SCHOOL WISE ABST") if p24 else (None, None)
     df_25, _ = _read_best_sheet(p25, "% Wise Govt. Mgt. Schools") if p25 else (None, None)
     df_26, _ = _load_ssc_2026(p26)
-    df_sa1, sa1_sh = _load_sa1_cat_df(psa1) if psa1 else (None, None)
+    df_sa1, sa1_sh, sa1_all_sheets = _load_sa1_cat_df(psa1) if psa1 else (None, None, [])
     df_leap, leap_src, leap_col, leap_u_col, leap_s_col = _load_leap_df()
 
     sel_udise = sel_sch_label.split("(")[-1].replace(")", "").strip()
@@ -1039,7 +1035,8 @@ def render_school_profile_tab(df_udise, df_cadre):
     )
 
     with st.expander("🛠️ SA-1 Data Check (REVIEW REPORT.xlsx)", expanded=False):
-        st.write("**SA-1 File:**", psa1 or "Not found in repo", "| **Sheet:**", sa1_sh)
+        st.write("**All Sheets:**", sa1_all_sheets)
+        st.write("**Selected Sheet:**", sa1_sh)
         st.write("**Columns:**", list(df_sa1.columns) if df_sa1 is not None else [])
         st.write("**Extracted:**", ac)
 
