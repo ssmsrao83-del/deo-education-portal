@@ -3277,6 +3277,9 @@ with tab5:
 # ==============================================================================
 # ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
 # ==============================================================================
+# ==============================================================================
+# ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
+# ==============================================================================
 with tab6:
     src_t1, src_t2 = st.tabs([
         "School Review Cards",
@@ -3292,9 +3295,10 @@ with tab6:
         import slip_test_analysis
         importlib.reload(slip_test_analysis)
         slip_test_analysis.render_slip_test_analysis_tab()
-with tab6:
-    from district_profile import render_district_profile_page
-    render_district_profile_page("SCHOOL EDUCATION - WEST GODAVARI - NOTES.pdf")
+
+# ==============================================================================
+# ----------------------- TAB 7: DISTRICT PROFILE ------------------------------
+# ==============================================================================
 with tab7:
     from district_profile import render_district_profile_page
     render_district_profile_page(
