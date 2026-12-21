@@ -76,7 +76,11 @@ def _load_ssc_2026(actual_path):
             s1 = " ".join(str(l1).replace("\n", " ").split()).strip()
             if s0 and "UNNAMED" not in s0.upper() and s0.upper() != "NAN":
                 last_l0 = s0
-            col_name = f"{last_l0} | {s1}" if (s1 and "UNNAMED" not in s1.upper() and s1.upper() != "NAN" and last_l0) else (s1 if (s1 and "UNNAMED" not in s1.upper() and s1.upper() != "NAN") else (last_l0 or s0))
+            col_name = (
+                f"{last_l0} | {s1}"
+                if (s1 and "UNNAMED" not in s1.upper() and s1.upper() != "NAN" and last_l0)
+                else (s1 if (s1 and "UNNAMED" not in s1.upper() and s1.upper() != "NAN") else (last_l0 or s0))
+            )
             merged_cols.append(col_name)
         df_26.columns = merged_cols
         return df_26, sh
@@ -107,7 +111,10 @@ def _extract_ssc_2026_row(df_26, school_name, udise_code=None):
         target_n = _norm_text(school_name)
         match = df_26[df_26[name_col].apply(_norm_text) == target_n]
     if match.empty and name_col and school_name:
-        tokens = [t for t in str(school_name).upper().split() if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}]
+        tokens = [
+            t for t in str(school_name).upper().split()
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
+        ]
         if tokens:
             scores = df_26[name_col].apply(lambda s: sum(1 for t in tokens if t in str(s).upper()))
             best_idx = scores.idxmax()
@@ -154,7 +161,10 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
         target_n = _norm_text(school_name)
         match = df_s[df_s[name_col].apply(_norm_text) == target_n]
     if match.empty and name_col and school_name:
-        tokens = [t for t in str(school_name).upper().split() if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}]
+        tokens = [
+            t for t in str(school_name).upper().split()
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
+        ]
         if tokens:
             scores = df_s[name_col].apply(lambda s: sum(1 for t in tokens if t in str(s).upper()))
             best_idx = scores.idxmax()
@@ -177,7 +187,7 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
 
 
 def _lookup_leap_downloads(udise_code, school_name):
-    """Skips title row in LEAP DOWNLOADS ABSTRACT.xlsx and returns (value, source_info, columns, preview_df)."""
+    """Reads Achieved Students from LEAP DOWNLOADS ABSTRACT.xlsx using School Code / UDISE or School Name."""
     fname = _find_file("LEAP DOWNLOADS ABSTRACT.xlsx")
     if not fname:
         return None, None, [], None
@@ -195,7 +205,10 @@ def _lookup_leap_downloads(udise_code, school_name):
                 if len(vals) < 3:
                     continue
                 row_str = " ".join(vals)
-                hits = sum(1 for k in ("UDISE", "SCHOOL", "MANDAL", "BLOCK", "LEAP", "DOWNLOAD", "INSTALLED", "COUNT", "ROLL", "STUDENT") if k in row_str)
+                hits = sum(
+                    1 for k in ("SCHOOL CODE", "UDISE", "SCHOOL NAME", "ACHIEVED", "TARGET", "PENDING", "MANDAL")
+                    if k in row_str
+                )
                 if hits > best_hits:
                     best_hits, best_sh = hits, sh
                     df_tmp = pd.read_excel(fname, sheet_name=sh, skiprows=i)
@@ -207,15 +220,24 @@ def _lookup_leap_downloads(udise_code, school_name):
             return None, fname, [], raw_preview
 
         cols = list(best_df.columns)
+        # Prioritize 'Achieved Students'
         leap_col = next(
-            (c for c in cols if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "REGISTERED", "ACTIVE", "USER", "UPDATED", "COMPLETED"]) and "%" not in c.upper()),
-            None,
+            (c for c in cols if "ACHIEVED" in c.upper() and "STUDENT" in c.upper()),
+            next(
+                (
+                    c for c in cols
+                    if any(k in c.upper() for k in ["ACHIEVED", "LEAP", "DOWNLOAD", "INSTALLED", "REGISTERED", "ACTIVE"])
+                    and "%" not in c.upper()
+                    and "PARENT" not in c.upper()
+                ),
+                None,
+            ),
         )
         if not leap_col:
             return None, f"{fname} ({best_sh})", cols, best_df.head(3)
 
-        u_col = next((c for c in cols if "UDISE" in c.upper()), None)
-        s_col = next((c for c in cols if "SCHOOL" in c.upper()), None)
+        u_col = next((c for c in cols if "SCHOOL CODE" in c.upper() or "UDISE" in c.upper()), None)
+        s_col = next((c for c in cols if "SCHOOL NAME" in c.upper() or ("SCHOOL" in c.upper() and "CODE" not in c.upper())), None)
 
         m = pd.DataFrame()
         if u_col and target_u:
