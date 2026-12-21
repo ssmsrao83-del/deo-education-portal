@@ -6,7 +6,7 @@ import streamlit as st
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn, nsdecls
 
@@ -31,16 +31,16 @@ def _clean_code(val):
     return re.sub(r"\D", "", s)
 
 
-def _load_ssc_legacy(filepath, sheet_name=None):
+def _load_ssc_file(filepath, sheet_name=None):
     actual = _find_file(filepath)
     if not actual:
         return None
     try:
         raw = pd.read_excel(actual, sheet_name=sheet_name if sheet_name else 0, header=None)
         hdr_idx = 0
-        for i in range(min(6, len(raw))):
+        for i in range(min(8, len(raw))):
             row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
-            if "APPEARED" in row_str and "PASSED" in row_str:
+            if ("APPEARED" in row_str and "PASSED" in row_str) or "UDISE" in row_str:
                 hdr_idx = i
                 break
         df_s = pd.read_excel(actual, sheet_name=sheet_name if sheet_name else 0, skiprows=hdr_idx)
@@ -50,26 +50,33 @@ def _load_ssc_legacy(filepath, sheet_name=None):
         return None
 
 
-def _extract_ssc_row(df_s, school_name, ssc_code=None):
+def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
     if df_s is None or df_s.empty:
         return None
+    udise_col = next((c for c in df_s.columns if "UDISE" in c.upper()), None)
     name_col = next((c for c in df_s.columns if "NAME OF THE SCHOOL" in c.upper() or "SCHOOL" in c.upper()), None)
-    code_col = next((c for c in df_s.columns if "CODE" in c.upper()), None)
-    app_col = next((c for c in df_s.columns if "APPEARED" in c.upper()), None)
-    pass_col = next((c for c in df_s.columns if "PASSED" in c.upper()), None)
-    pct_col = next((c for c in df_s.columns if "PASS %" in c.upper() or "PERCENT" in c.upper()), None)
+    code_col = next((c for c in df_s.columns if "CODE" in c.upper() and "UDISE" not in c.upper()), None)
+    app_col = next((c for c in df_s.columns if "APPEARED" in c.upper() or c.upper() == "APP"), None)
+    pass_col = next((c for c in df_s.columns if "PASSED" in c.upper() or c.upper() == "PASS"), None)
+    pct_col = next((c for c in df_s.columns if "PASS %" in c.upper() or "PERCENT" in c.upper() or "%" in c), None)
 
     match = pd.DataFrame()
-    if ssc_code and code_col:
-        target_code = _clean_code(ssc_code)
-        if target_code:
-            match = df_s[df_s[code_col].apply(_clean_code) == target_code]
+    if udise_code and udise_col:
+        target_u = _clean_code(udise_code)
+        if target_u:
+            match = df_s[df_s[udise_col].apply(_clean_code) == target_u]
+    if match.empty and ssc_code and code_col:
+        target_c = _clean_code(ssc_code)
+        if target_c:
+            match = df_s[df_s[code_col].apply(_clean_code) == target_c]
     if match.empty and name_col and school_name:
         target_n = _norm_text(school_name)
         match = df_s[df_s[name_col].apply(_norm_text) == target_n]
     if match.empty and name_col and school_name:
-        # Partial token match fallback
-        tokens = [t for t in str(school_name).upper().split() if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL"}]
+        tokens = [
+            t for t in str(school_name).upper().split()
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP"}
+        ]
         if tokens:
             def score(s):
                 su = str(s).upper()
@@ -84,8 +91,60 @@ def _extract_ssc_row(df_s, school_name, ssc_code=None):
     r = match.iloc[0]
     appeared = int(pd.to_numeric(r[app_col], errors="coerce") or 0) if app_col else 0
     passed = int(pd.to_numeric(r[pass_col], errors="coerce") or 0) if pass_col else 0
-    pct = float(pd.to_numeric(r[pct_col], errors="coerce") or 0) if pct_col else (round((passed / appeared) * 100, 2) if appeared > 0 else 0.0)
+    if pct_col:
+        raw_pct = pd.to_numeric(r[pct_col], errors="coerce")
+        pct = float(raw_pct) if pd.notnull(raw_pct) else 0.0
+        if 0 < pct <= 1.0:
+            pct = pct * 100
+    else:
+        pct = round((passed / appeared) * 100, 2) if appeared > 0 else 0.0
     return {"appeared": appeared, "passed": passed, "pct": f"{pct:.2f}%"}
+
+
+def _lookup_leap_downloads(udise_code, school_name):
+    """Read LEAP app download count directly from LEAP DOWNLOADS ABSTRACT.xlsx."""
+    fname = _find_file("LEAP DOWNLOADS ABSTRACT.xlsx")
+    if not fname:
+        return None, None
+
+    target_u = _clean_code(udise_code)
+    target_n = _norm_text(school_name)
+
+    try:
+        raw = pd.read_excel(fname, header=None)
+        hdr_idx = 0
+        for i in range(min(6, len(raw))):
+            row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
+            if "UDISE" in row_str or "SCHOOL" in row_str or "LEAP" in row_str or "DOWNLOAD" in row_str:
+                hdr_idx = i
+                break
+
+        df_l = pd.read_excel(fname, skiprows=hdr_idx)
+        df_l.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_l.columns]
+
+        leap_col = next(
+            (c for c in df_l.columns if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "COUNT"])),
+            None,
+        )
+        if not leap_col:
+            return None, fname
+
+        u_col = next((c for c in df_l.columns if "UDISE" in c.upper()), None)
+        s_col = next((c for c in df_l.columns if "SCHOOL" in c.upper()), None)
+
+        m = pd.DataFrame()
+        if u_col and target_u:
+            m = df_l[df_l[u_col].apply(_clean_code) == target_u]
+        if m.empty and s_col and target_n:
+            m = df_l[df_l[s_col].apply(_norm_text) == target_n]
+        if not m.empty:
+            val = pd.to_numeric(m.iloc[0][leap_col], errors="coerce")
+            if pd.notnull(val):
+                return int(val), fname
+    except Exception:
+        pass
+
+    return None, fname
 
 
 def _set_cell_bg(cell, fill_hex):
@@ -145,7 +204,6 @@ def _build_school_profile_docx(data):
     style.font.name = "Calibri"
     style.font.size = Pt(9.5)
 
-    # Title Banner
     p_t = doc.add_paragraph()
     p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_t.paragraph_format.space_after = Pt(1)
@@ -162,7 +220,6 @@ def _build_school_profile_docx(data):
     r_sub.font.size = Pt(11.5)
     r_sub.font.color.rgb = RGBColor(31, 78, 120)
 
-    # SCHOOL PARTICULARS
     _add_sec_title(doc, "SCHOOL PARTICULARS:")
     t_part = doc.add_table(rows=4, cols=2)
     t_part.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -179,17 +236,14 @@ def _build_school_profile_docx(data):
         _set_cell_bg(c0, "EEF3F9")
         _set_cell_margins(c0)
         _set_cell_margins(c1)
-        rk = c0.paragraphs[0].add_run(k)
-        rk.bold = True
+        c0.paragraphs[0].add_run(k).bold = True
         c1.paragraphs[0].add_run(v)
 
-    # ENROLMENT PARTICULARS
     _add_sec_title(doc, "ENROLMENT PARTICULARS:")
     t_enr = doc.add_table(rows=1, cols=5)
     t_enr.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_borders(t_enr)
-    hdrs = ["Classes", "No of Sections", "Total Enrolment", "Boys", "Girls"]
-    for i, h in enumerate(hdrs):
+    for i, h in enumerate(["Classes", "No of Sections", "Total Enrolment", "Boys", "Girls"]):
         c = t_enr.rows[0].cells[i]
         _set_cell_bg(c, "142D55")
         _set_cell_margins(c)
@@ -212,7 +266,6 @@ def _build_school_profile_docx(data):
             if is_tot or i == 0:
                 r.bold = True
 
-    # STAFF DETAILS
     _add_sec_title(doc, "STAFF DETAILS:")
     t_st = doc.add_table(rows=2, cols=4)
     t_st.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -226,15 +279,13 @@ def _build_school_profile_docx(data):
         r = p.add_run(h)
         r.bold = True
         r.font.color.rgb = RGBColor(255, 255, 255)
-    st_vals = ["Teaching Posts", data["sanc"], data["work"], data["vac"]]
-    for i, val in enumerate(st_vals):
+    for i, val in enumerate(["Teaching Posts", data["sanc"], data["work"], data["vac"]]):
         c = t_st.rows[1].cells[i]
         _set_cell_margins(c)
         p = c.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.add_run(str(val)).bold = (i == 0)
 
-    # TALLIKI VANDANAM
     _add_sec_title(doc, "TALLIKI VANDANAM:")
     t_tv = doc.add_table(rows=1, cols=4)
     t_tv.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -257,7 +308,6 @@ def _build_school_profile_docx(data):
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.add_run(str(val))
 
-    # SSC RESULTS
     _add_sec_title(doc, "SSC RESULTS:")
     t_ssc = doc.add_table(rows=1, cols=4)
     t_ssc.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -282,7 +332,6 @@ def _build_school_profile_docx(data):
             if i == 0:
                 r.bold = True
 
-    # Page 2
     doc.add_page_break()
     _add_sec_title(doc, "School Infrastructure:")
     t_inf = doc.add_table(rows=len(data["infra_rows"]), cols=2)
@@ -296,7 +345,6 @@ def _build_school_profile_docx(data):
         c0.paragraphs[0].add_run(k).bold = True
         c1.paragraphs[0].add_run(str(v))
 
-    # SRKVM KITS (Total Roll => Total Beneficiary & Total Received)
     _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):")
     p_items = doc.add_paragraph()
     p_items.paragraph_format.space_after = Pt(3)
@@ -305,11 +353,7 @@ def _build_school_profile_docx(data):
     t_srk = doc.add_table(rows=2, cols=2)
     t_srk.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_borders(t_srk)
-    srk_rows = [
-        ("Total Beneficiary", str(data["total_roll"])),
-        ("Total Received", str(data["total_roll"])),
-    ]
-    for i, (k, v) in enumerate(srk_rows):
+    for i, (k, v) in enumerate([("Total Beneficiary", str(data["total_roll"])), ("Total Received", str(data["total_roll"]))]):
         c0, c1 = t_srk.rows[i].cells
         _set_cell_bg(c0, "EEF3F9")
         _set_cell_margins(c0)
@@ -319,7 +363,6 @@ def _build_school_profile_docx(data):
         p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p1.add_run(v).bold = True
 
-    # LEAP APP DOWNLOADS
     _add_sec_title(doc, "Total No. of LEAP app downloads by Students:")
     t_leap = doc.add_table(rows=2, cols=3)
     t_leap.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -333,15 +376,13 @@ def _build_school_profile_docx(data):
         r = p.add_run(h)
         r.bold = True
         r.font.color.rgb = RGBColor(255, 255, 255)
-    leap_vals = [str(data["total_roll"]), str(data["leap_dl"]), str(data["leap_pct"])]
-    for i, val in enumerate(leap_vals):
+    for i, val in enumerate([str(data["total_roll"]), str(data["leap_dl"]), str(data["leap_pct"])]):
         c = t_leap.rows[1].cells[i]
         _set_cell_margins(c)
         p = c.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.add_run(val)
 
-    # ACHIEVEMENTS
     _add_sec_title(doc, "Achievements:")
     for idx, ach in enumerate(data["achievements"], 1):
         if ach.strip():
@@ -359,8 +400,8 @@ def _build_school_profile_docx(data):
 def render_school_profile_tab(df_udise, df_cadre):
     st.subheader("🏫 High School Profile Generator (Word .docx)")
     st.caption(
-        "Combines UDISE Roll, Cadre Strength (S/W/V), and 3-Year SSC Results "
-        "(2023-24, 2024-25, 2025-26). SRKVM Kits auto-fill from Total Roll."
+        "Auto-fills UDISE Roll, Cadre Strength (S/W/V), 3-Year SSC Results "
+        "(2023-24, 2024-25, 2025-26), SRKVM Kits (from Total Roll), and LEAP App Downloads."
     )
 
     if df_udise is None:
@@ -390,7 +431,6 @@ def render_school_profile_tab(df_udise, df_cadre):
     school_name = str(u_row[school_col]).strip()
     total_roll = int(pd.to_numeric(u_row[tot_col], errors="coerce") or 0) if tot_col else 0
 
-    # Class-wise enrolment VI - X
     def _cls_val(cl_num, gender):
         for col in df_udise.columns:
             cu = col.upper()
@@ -405,12 +445,11 @@ def render_school_profile_tab(df_udise, df_cadre):
     for cl, roman in [(6, "VI"), (7, "VII"), (8, "VIII"), (9, "IX"), (10, "X")]:
         b = _cls_val(cl, "BOY")
         g = _cls_val(cl, "GIRL")
-        t = b + g
         sum_b += b
         sum_g += g
-        enr_rows.append([roman, "", t, b, g])
-    enr_rows.append(["Total", "", sum_b + sum_g if (sum_b + sum_g) > 0 else total_roll, sum_b, sum_g])
-    final_total_roll = sum_b + sum_g if (sum_b + sum_g) > 0 else total_roll
+        enr_rows.append([roman, "", b + g, b, g])
+    final_total_roll = (sum_b + sum_g) if (sum_b + sum_g) > 0 else total_roll
+    enr_rows.append(["Total", "", final_total_roll, sum_b, sum_g])
 
     # Cadre data
     sanc = work = vac = 0
@@ -428,15 +467,22 @@ def render_school_profile_tab(df_udise, df_cadre):
                 vac = int(pd.to_numeric(cr[vc_tot], errors="coerce") or 0) if vc_tot else 0
 
     # SSC 2023-24, 2024-25, 2025-26
-    df_24 = _load_ssc_legacy("SSC 2024 RESULT.xls", "GOVT SCHOOL WISE ABST")
-    df_25 = _load_ssc_legacy("SSC 2025 RESULT.xls", "% Wise Govt. Mgt. Schools")
-    df_26 = _load_ssc_legacy("SSC_2026_RESULT.xlsx")
+    df_24 = _load_ssc_file("SSC 2024 RESULT.xls", "GOVT SCHOOL WISE ABST")
+    df_25 = _load_ssc_file("SSC 2025 RESULT.xls", "% Wise Govt. Mgt. Schools")
+    df_26 = _load_ssc_file("SSC_2026_RESULT.xlsx")
 
-    r24 = _extract_ssc_row(df_24, school_name) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    r25 = _extract_ssc_row(df_25, school_name) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    r26 = _extract_ssc_row(df_26, school_name) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
+    r24 = _extract_ssc_row(df_24, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
+    r25 = _extract_ssc_row(df_25, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
+    r26 = _extract_ssc_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
 
-    st.info(f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM Beneficiary & Received): **{final_total_roll}**")
+    # Auto-lookup LEAP downloads from LEAP DOWNLOADS ABSTRACT.xlsx
+    auto_leap, leap_src = _lookup_leap_downloads(sel_udise, school_name)
+    default_leap = auto_leap if auto_leap is not None else 0
+
+    st.info(
+        f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM Beneficiary & Received): **{final_total_roll}**"
+        + (f" | LEAP auto-loaded from `{leap_src}`: **{auto_leap}**" if auto_leap is not None else "")
+    )
 
     with st.expander("✏️ Fill / Edit Manual Details (HM, SMC, Talliki Vandanam, Infrastructure, LEAP, Achievements)", expanded=True):
         m1, m2, m3 = st.columns(3)
@@ -459,7 +505,13 @@ def render_school_profile_tab(df_udise, df_cadre):
         pal_lab = i4.text_input("PAL Lab", "", key="sp_pal")
 
         l1, l2 = st.columns(2)
-        leap_dl = l1.number_input("LEAP App Downloaded Students", min_value=0, max_value=max(final_total_roll, 10000), value=0, key="sp_leap")
+        leap_dl = l1.number_input(
+            "LEAP App Downloaded Students",
+            min_value=0,
+            max_value=max(final_total_roll, 10000),
+            value=int(default_leap),
+            key=f"sp_leap_{sel_udise}",
+        )
         leap_pct = f"{round((leap_dl / final_total_roll) * 100)}%" if final_total_roll > 0 else "0%"
         l2.metric("LEAP Download %", leap_pct)
 
