@@ -31,34 +31,47 @@ def _clean_code(val):
     return re.sub(r"\D", "", s)
 
 
-def _load_ssc_file(filepath, sheet_name=None):
-    actual = _find_file(filepath)
-    if not actual:
-        return None
+def _read_best_sheet(actual_path, preferred_sheet=None, keywords=("APPEARED", "PASSED", "UDISE", "SCHOOL", "LEAP", "DOWNLOAD")):
+    """Reads all sheets if needed and picks the sheet & header row containing the most keywords."""
     try:
-        raw = pd.read_excel(actual, sheet_name=sheet_name if sheet_name else 0, header=None)
-        hdr_idx = 0
-        for i in range(min(8, len(raw))):
-            row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
-            if ("APPEARED" in row_str and "PASSED" in row_str) or "UDISE" in row_str:
-                hdr_idx = i
-                break
-        df_s = pd.read_excel(actual, sheet_name=sheet_name if sheet_name else 0, skiprows=hdr_idx)
-        df_s.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_s.columns]
-        return df_s
+        xls = pd.ExcelFile(actual_path)
+        sheets_to_try = [preferred_sheet] if (preferred_sheet and preferred_sheet in xls.sheet_names) else xls.sheet_names
+        best_df = None
+        best_score = -1
+        best_sheet = None
+
+        for sh in sheets_to_try:
+            raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=10)
+            hdr_idx = 0
+            max_kw = -1
+            for i in range(len(raw)):
+                row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
+                kw_hits = sum(1 for k in keywords if k in row_str)
+                if kw_hits > max_kw:
+                    max_kw = kw_hits
+                    hdr_idx = i
+            if max_kw > best_score:
+                best_score = max_kw
+                best_sheet = sh
+                df_tmp = pd.read_excel(actual_path, sheet_name=sh, skiprows=hdr_idx)
+                df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
+                best_df = df_tmp
+        return best_df, best_sheet
     except Exception:
-        return None
+        return None, None
 
 
 def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
     if df_s is None or df_s.empty:
         return None
-    udise_col = next((c for c in df_s.columns if "UDISE" in c.upper()), None)
-    name_col = next((c for c in df_s.columns if "NAME OF THE SCHOOL" in c.upper() or "SCHOOL" in c.upper()), None)
-    code_col = next((c for c in df_s.columns if "CODE" in c.upper() and "UDISE" not in c.upper()), None)
-    app_col = next((c for c in df_s.columns if "APPEARED" in c.upper() or c.upper() == "APP"), None)
-    pass_col = next((c for c in df_s.columns if "PASSED" in c.upper() or c.upper() == "PASS"), None)
-    pct_col = next((c for c in df_s.columns if "PASS %" in c.upper() or "PERCENT" in c.upper() or "%" in c), None)
+    cols_u = {c: str(c).upper() for c in df_s.columns}
+    udise_col = next((c for c, cu in cols_u.items() if "UDISE" in cu), None)
+    name_col = next((c for c, cu in cols_u.items() if "NAME OF THE SCHOOL" in cu or "SCHOOL NAME" in cu or "SCHOOL" in cu), None)
+    code_col = next((c for c, cu in cols_u.items() if "CODE" in cu and "UDISE" not in cu), None)
+
+    app_col = next((c for c, cu in cols_u.items() if any(k in cu for k in ["APPEARED", "APP", "ATTENDED", "REG"]) and "%" not in cu), None)
+    pass_col = next((c for c, cu in cols_u.items() if any(k in cu for k in ["PASSED", "PASS"]) and "%" not in cu and "PERCENT" not in cu), None)
+    pct_col = next((c for c, cu in cols_u.items() if "PASS %" in cu or "PERCENT" in cu or "%" in cu), None)
 
     match = pd.DataFrame()
     if udise_code and udise_col:
@@ -75,7 +88,7 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
     if match.empty and name_col and school_name:
         tokens = [
             t for t in str(school_name).upper().split()
-            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP"}
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
         ]
         if tokens:
             def score(s):
@@ -102,49 +115,42 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
 
 
 def _lookup_leap_downloads(udise_code, school_name):
-    """Read LEAP app download count directly from LEAP DOWNLOADS ABSTRACT.xlsx."""
+    """Read LEAP app download count from LEAP DOWNLOADS ABSTRACT.xlsx across all sheets."""
     fname = _find_file("LEAP DOWNLOADS ABSTRACT.xlsx")
     if not fname:
-        return None, None
+        return None, None, []
 
     target_u = _clean_code(udise_code)
     target_n = _norm_text(school_name)
 
-    try:
-        raw = pd.read_excel(fname, header=None)
-        hdr_idx = 0
-        for i in range(min(6, len(raw))):
-            row_str = " ".join([str(x).upper() for x in raw.iloc[i].values])
-            if "UDISE" in row_str or "SCHOOL" in row_str or "LEAP" in row_str or "DOWNLOAD" in row_str:
-                hdr_idx = i
-                break
+    df_l, sh_name = _read_best_sheet(
+        fname,
+        keywords=("UDISE", "SCHOOL", "LEAP", "DOWNLOAD", "INSTALLED", "COUNT", "REGISTERED")
+    )
+    if df_l is None or df_l.empty:
+        return None, fname, []
 
-        df_l = pd.read_excel(fname, skiprows=hdr_idx)
-        df_l.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_l.columns]
+    cols = list(df_l.columns)
+    leap_col = next(
+        (c for c in cols if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "REGISTERED", "ACTIVE", "USER"]) and "%" not in c.upper()),
+        None,
+    )
+    if not leap_col:
+        return None, fname, cols
 
-        leap_col = next(
-            (c for c in df_l.columns if any(k in c.upper() for k in ["LEAP", "DOWNLOAD", "INSTALLED", "COUNT"])),
-            None,
-        )
-        if not leap_col:
-            return None, fname
+    u_col = next((c for c in cols if "UDISE" in c.upper()), None)
+    s_col = next((c for c in cols if "SCHOOL" in c.upper()), None)
 
-        u_col = next((c for c in df_l.columns if "UDISE" in c.upper()), None)
-        s_col = next((c for c in df_l.columns if "SCHOOL" in c.upper()), None)
-
-        m = pd.DataFrame()
-        if u_col and target_u:
-            m = df_l[df_l[u_col].apply(_clean_code) == target_u]
-        if m.empty and s_col and target_n:
-            m = df_l[df_l[s_col].apply(_norm_text) == target_n]
-        if not m.empty:
-            val = pd.to_numeric(m.iloc[0][leap_col], errors="coerce")
-            if pd.notnull(val):
-                return int(val), fname
-    except Exception:
-        pass
-
-    return None, fname
+    m = pd.DataFrame()
+    if u_col and target_u:
+        m = df_l[df_l[u_col].apply(_clean_code) == target_u]
+    if m.empty and s_col and target_n:
+        m = df_l[df_l[s_col].apply(_norm_text) == target_n]
+    if not m.empty:
+        val = pd.to_numeric(m.iloc[0][leap_col], errors="coerce")
+        if pd.notnull(val):
+            return int(val), f"{fname} ({sh_name})", cols
+    return None, fname, cols
 
 
 def _set_cell_bg(cell, fill_hex):
@@ -336,228 +342,4 @@ def _build_school_profile_docx(data):
     _add_sec_title(doc, "School Infrastructure:")
     t_inf = doc.add_table(rows=len(data["infra_rows"]), cols=2)
     t_inf.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(t_inf)
-    for i, (k, v) in enumerate(data["infra_rows"]):
-        c0, c1 = t_inf.rows[i].cells
-        _set_cell_bg(c0, "EEF3F9")
-        _set_cell_margins(c0)
-        _set_cell_margins(c1)
-        c0.paragraphs[0].add_run(k).bold = True
-        c1.paragraphs[0].add_run(str(v))
-
-    _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):")
-    p_items = doc.add_paragraph()
-    p_items.paragraph_format.space_after = Pt(3)
-    p_items.add_run("Items given - Textbooks, Notebooks, Uniforms, Belt, Shoes, Socks (02 pairs), Dictionary.").italic = True
-
-    t_srk = doc.add_table(rows=2, cols=2)
-    t_srk.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(t_srk)
-    for i, (k, v) in enumerate([("Total Beneficiary", str(data["total_roll"])), ("Total Received", str(data["total_roll"]))]):
-        c0, c1 = t_srk.rows[i].cells
-        _set_cell_bg(c0, "EEF3F9")
-        _set_cell_margins(c0)
-        _set_cell_margins(c1)
-        c0.paragraphs[0].add_run(k).bold = True
-        p1 = c1.paragraphs[0]
-        p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p1.add_run(v).bold = True
-
-    _add_sec_title(doc, "Total No. of LEAP app downloads by Students:")
-    t_leap = doc.add_table(rows=2, cols=3)
-    t_leap.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(t_leap)
-    for i, h in enumerate(["No. Of Students", "LEAP app downloaded students", "Percentage"]):
-        c = t_leap.rows[0].cells[i]
-        _set_cell_bg(c, "142D55")
-        _set_cell_margins(c)
-        p = c.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        r = p.add_run(h)
-        r.bold = True
-        r.font.color.rgb = RGBColor(255, 255, 255)
-    for i, val in enumerate([str(data["total_roll"]), str(data["leap_dl"]), str(data["leap_pct"])]):
-        c = t_leap.rows[1].cells[i]
-        _set_cell_margins(c)
-        p = c.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.add_run(val)
-
-    _add_sec_title(doc, "Achievements:")
-    for idx, ach in enumerate(data["achievements"], 1):
-        if ach.strip():
-            pa = doc.add_paragraph()
-            pa.paragraph_format.left_indent = Inches(0.2)
-            pa.paragraph_format.space_after = Pt(2)
-            pa.add_run(f"{idx}. {ach.strip()}")
-
-    buf = io.BytesIO()
-    doc.save(buf)
-    buf.seek(0)
-    return buf.getvalue()
-
-
-def render_school_profile_tab(df_udise, df_cadre):
-    st.subheader("🏫 High School Profile Generator (Word .docx)")
-    st.caption(
-        "Auto-fills UDISE Roll, Cadre Strength (S/W/V), 3-Year SSC Results "
-        "(2023-24, 2024-25, 2025-26), SRKVM Kits (from Total Roll), and LEAP App Downloads."
-    )
-
-    if df_udise is None:
-        st.warning("UDISE Excel file (`UPTO DATE UDISE ROLL.xlsx`) not loaded.")
-        return
-
-    udise_col = next((c for c in df_udise.columns if "UDISE" in c.upper()), None)
-    school_col = next((c for c in df_udise.columns if c.upper() == "SCHOOL NAME"), None)
-    block_col = next((c for c in df_udise.columns if "BLOCK NAME" in c.upper() or "MANDAL" in c.upper()), None)
-    tot_col = next((c for c in df_udise.columns if c.upper() in ["GRAND TOTAL", "TOTAL ENROLMENT", "TOTAL ROLL", "TOTAL"]), None)
-
-    hs_df = df_udise[df_udise["Category_Code"].isin([3, 5, 6, 7])].copy()
-    if hs_df.empty:
-        hs_df = df_udise.copy()
-
-    mandals = sorted([str(m).strip() for m in hs_df[block_col].dropna().unique() if len(str(m).strip()) > 2])
-    c1, c2 = st.columns([1, 2])
-    with c1:
-        sel_mandal = st.selectbox("Select Mandal:", mandals, key="sp_mandal")
-    m_schools = hs_df[hs_df[block_col].astype(str).str.strip() == sel_mandal]
-    sch_options = [f"{r[school_col]} ({r[udise_col]})" for _, r in m_schools.iterrows()]
-    with c2:
-        sel_sch_label = st.selectbox("Select High School:", sch_options, key="sp_school")
-
-    sel_udise = sel_sch_label.split("(")[-1].replace(")", "").strip()
-    u_row = m_schools[m_schools[udise_col].astype(str).str.contains(sel_udise, na=False)].iloc[0]
-    school_name = str(u_row[school_col]).strip()
-    total_roll = int(pd.to_numeric(u_row[tot_col], errors="coerce") or 0) if tot_col else 0
-
-    def _cls_val(cl_num, gender):
-        for col in df_udise.columns:
-            cu = col.upper()
-            if any(p in cu for p in ["PP", "PRE", "LKG", "UKG"]):
-                continue
-            if any(p in cu for p in [f"C{cl_num}(", f"CLASS {cl_num}(", f"CLASS{cl_num}(", f" {cl_num}("]) and gender in cu:
-                return int(pd.to_numeric(u_row[col], errors="coerce") or 0)
-        return 0
-
-    enr_rows = []
-    sum_b = sum_g = 0
-    for cl, roman in [(6, "VI"), (7, "VII"), (8, "VIII"), (9, "IX"), (10, "X")]:
-        b = _cls_val(cl, "BOY")
-        g = _cls_val(cl, "GIRL")
-        sum_b += b
-        sum_g += g
-        enr_rows.append([roman, "", b + g, b, g])
-    final_total_roll = (sum_b + sum_g) if (sum_b + sum_g) > 0 else total_roll
-    enr_rows.append(["Total", "", final_total_roll, sum_b, sum_g])
-
-    # Cadre data
-    sanc = work = vac = 0
-    if df_cadre is not None:
-        c_u = next((c for c in df_cadre.columns if "UDISE" in str(c).upper()), None)
-        if c_u:
-            cm = df_cadre[df_cadre[c_u].astype(str).str.contains(sel_udise, na=False)]
-            if not cm.empty:
-                cr = cm.iloc[0]
-                sc_tot = next((c for c in df_cadre.columns if "SANCTIONED" in str(c).upper() and "TOTAL" in str(c).upper()), None)
-                wc_tot = next((c for c in df_cadre.columns if "WORKING" in str(c).upper() and "TOTAL" in str(c).upper()), None)
-                vc_tot = next((c for c in df_cadre.columns if "VACANT" in str(c).upper() and "TOTAL" in str(c).upper()), None)
-                sanc = int(pd.to_numeric(cr[sc_tot], errors="coerce") or 0) if sc_tot else 0
-                work = int(pd.to_numeric(cr[wc_tot], errors="coerce") or 0) if wc_tot else 0
-                vac = int(pd.to_numeric(cr[vc_tot], errors="coerce") or 0) if vc_tot else 0
-
-    # SSC 2023-24, 2024-25, 2025-26
-    df_24 = _load_ssc_file("SSC 2024 RESULT.xls", "GOVT SCHOOL WISE ABST")
-    df_25 = _load_ssc_file("SSC 2025 RESULT.xls", "% Wise Govt. Mgt. Schools")
-    df_26 = _load_ssc_file("SSC_2026_RESULT.xlsx")
-
-    r24 = _extract_ssc_row(df_24, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    r25 = _extract_ssc_row(df_25, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    r26 = _extract_ssc_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-
-    # Auto-lookup LEAP downloads from LEAP DOWNLOADS ABSTRACT.xlsx
-    auto_leap, leap_src = _lookup_leap_downloads(sel_udise, school_name)
-    default_leap = auto_leap if auto_leap is not None else 0
-
-    st.info(
-        f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM Beneficiary & Received): **{final_total_roll}**"
-        + (f" | LEAP auto-loaded from `{leap_src}`: **{auto_leap}**" if auto_leap is not None else "")
-    )
-
-    with st.expander("✏️ Fill / Edit Manual Details (HM, SMC, Talliki Vandanam, Infrastructure, LEAP, Achievements)", expanded=True):
-        m1, m2, m3 = st.columns(3)
-        est_year = m1.text_input("Year of Establishment", "", key="sp_est")
-        hm_name = m2.text_input("Name of the Headmaster", "", key="sp_hm")
-        smc_ch = m3.text_input("Name of the SMC Chairman", "", key="sp_smc")
-
-        st.markdown("**Talliki Vandanam**")
-        tv1, tv2, tv3 = st.columns(3)
-        tv25_m = tv1.text_input("2025-26 Eligible Mothers", "", key="sp_tv25m")
-        tv25_a = tv2.text_input("2025-26 Total Amount", "", key="sp_tv25a")
-        tv26_m = tv3.text_input("2026-27 Eligible Mothers", "", key="sp_tv26m")
-        tv26_a = st.text_input("2026-27 Total Amount", "", key="sp_tv26a")
-
-        st.markdown("**School Infrastructure & LEAP App**")
-        i1, i2, i3, i4 = st.columns(4)
-        classrooms = i1.text_input("Classrooms", "", key="sp_cr")
-        sci_lab = i2.text_input("Science Lab", "YES", key="sp_sci")
-        comp_lab = i3.text_input("Computer Lab", "YES", key="sp_comp")
-        pal_lab = i4.text_input("PAL Lab", "", key="sp_pal")
-
-        l1, l2 = st.columns(2)
-        leap_dl = l1.number_input(
-            "LEAP App Downloaded Students",
-            min_value=0,
-            max_value=max(final_total_roll, 10000),
-            value=int(default_leap),
-            key=f"sp_leap_{sel_udise}",
-        )
-        leap_pct = f"{round((leap_dl / final_total_roll) * 100)}%" if final_total_roll > 0 else "0%"
-        l2.metric("LEAP Download %", leap_pct)
-
-        ach_text = st.text_area("Achievements (one per line):", "", key="sp_ach")
-
-    data_payload = {
-        "school_name": school_name,
-        "mandal": sel_mandal,
-        "est_year": est_year,
-        "hm_name": hm_name,
-        "smc_chairman": smc_ch,
-        "enrolment_rows": enr_rows,
-        "sanc": sanc,
-        "work": work,
-        "vac": vac,
-        "tv_rows": [
-            ["2025-26", "", tv25_m, tv25_a],
-            ["2026-27", final_total_roll, tv26_m, tv26_a],
-        ],
-        "ssc_rows": [
-            ["2023-2024", r24["appeared"], r24["passed"], r24["pct"]],
-            ["2024-2025", r25["appeared"], r25["passed"], r25["pct"]],
-            ["2025-26", r26["appeared"], r26["passed"], r26["pct"]],
-        ],
-        "infra_rows": [
-            ("Total Classrooms Available", classrooms),
-            ("Science Lab", sci_lab),
-            ("Computer Lab", comp_lab),
-            ("Library", "YES"),
-            ("Sports Room", "YES"),
-            ("PAL Lab", pal_lab),
-            ("Vocational Trade Lab", "YES"),
-        ],
-        "total_roll": final_total_roll,
-        "leap_dl": leap_dl,
-        "leap_pct": leap_pct,
-        "achievements": ach_text.splitlines(),
-    }
-
-    docx_bytes = _build_school_profile_docx(data_payload)
-    safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", school_name).strip("_")
-    st.download_button(
-        label=f"📥 Download {school_name} Profile (Word .docx)",
-        data=docx_bytes,
-        file_name=f"School_Profile_{safe_name}.docx",
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        use_container_width=True,
-        key="dl_school_profile_docx",
-    )
+    _set_table_borders(t
