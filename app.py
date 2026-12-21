@@ -3294,3 +3294,9 @@ with tab6:
 with tab6:
     from district_profile import render_district_profile_page
     render_district_profile_page("SCHOOL EDUCATION - WEST GODAVARI - NOTES.pdf")
+with tab7:
+    from district_profile import render_district_profile_page
+    render_district_profile_page(
+        pdf_path="SCHOOL EDUCATION - WEST GODAVARI - NOTES.pdf",
+        review_excel_path="REVIEW REPORT.xlsx",
+    )
