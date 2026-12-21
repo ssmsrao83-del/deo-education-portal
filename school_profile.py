@@ -20,9 +20,13 @@ def _find_file(filename):
 
 
 def _find_sa1_file():
+    # Prefer REVIEW REPORT.xlsx since School Review Cards loads SA-1 data from it
+    rr = _find_file("REVIEW REPORT.xlsx")
+    if rr:
+        return rr
     for f in os.listdir("."):
         fl = f.lower()
-        if fl.endswith((".xlsx", ".xls")) and any(k in fl for k in ["sa-1", "sa1", "sa 1", "mission march", "mission_march"]):
+        if fl.endswith((".xlsx", ".xls")) and any(k in fl for k in ["review report", "sa-1", "sa1", "sa 1", "mission march", "mission_march"]):
             return f
     return None
 
@@ -195,6 +199,147 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
     return {"appeared": appeared, "passed": passed, "pct": f"{pct:.2f}%"}
 
 
+def _load_sa1_cat_df(actual_path):
+    """Loads SA-1 categorisation sheet from REVIEW REPORT.xlsx (or similar file)."""
+    if not actual_path:
+        return None, None
+    try:
+        xls = pd.ExcelFile(actual_path)
+        # Prefer sheets mentioning SA-1 / CATEG / MISSION / HM
+        preferred_sheets = [
+            sh for sh in xls.sheet_names
+            if any(k in sh.upper() for k in ["SA-1", "SA1", "SA 1", "CATEG", "HM", "MISSION", "BLOOM"])
+        ]
+        sheets_to_scan = preferred_sheets if preferred_sheets else xls.sheet_names
+
+        best_df, best_sh, best_score = None, None, -1
+        kw_list = ("UDISE", "SCHOOL", "GRADE A", "GRADE B", "D-1", "D1", "D-2", "D-5", "BLOOMING", "SHINING", "RISING")
+        for sh in sheets_to_scan:
+            raw = pd.read_excel(actual_path, sheet_name=sh, header=None, nrows=12)
+            for i in range(len(raw)):
+                row_str = " ".join([str(x).upper() for x in raw.iloc[i].values if pd.notna(x)])
+                score = sum(1 for k in kw_list if k in row_str)
+                if score > best_score:
+                    best_score, best_sh = score, sh
+                    df_tmp = pd.read_excel(actual_path, sheet_name=sh, skiprows=i)
+                    df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
+                    best_df = df_tmp
+        return best_df, best_sh
+    except Exception:
+        return None, None
+
+
+def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
+    subjects = [
+        "1st Language (Telugu)", "2nd Language (Hindi)", "English",
+        "Mathematics", "General Science", "Social Studies", "Sanskrit / Composite"
+    ]
+    zero_subj = {s: 0 for s in subjects}
+    empty_cat = {
+        "total": 0, "a": 0, "b": 0, "c": 0,
+        "d1": 0, "d2": 0, "d3": 0, "d4": 0, "d5": 0,
+        "shining": 0, "rising": 0, "blooming": 0, "blooming_pct": "0.00%",
+        "d1_subj": dict(zero_subj), "d24_subj": dict(zero_subj), "d5_subj": dict(zero_subj),
+    }
+    if df_sa1 is None or df_sa1.empty:
+        return empty_cat
+
+    cols_u = {c: str(c).upper() for c in df_sa1.columns}
+    udise_col = next((c for c, cu in cols_u.items() if "UDISE" in cu or "SCHOOL CODE" in cu), None)
+    name_col = next((c for c, cu in cols_u.items() if "SCHOOL NAME" in cu or "SCHOOL" in cu), None)
+
+    match = pd.DataFrame()
+    if udise_code and udise_col:
+        target_u = _clean_code(udise_code)
+        if target_u:
+            match = df_sa1[df_sa1[udise_col].apply(_clean_code) == target_u]
+    if match.empty and name_col and school_name:
+        target_n = _norm_text(school_name)
+        match = df_sa1[df_sa1[name_col].apply(_norm_text) == target_n]
+    if match.empty and name_col and school_name:
+        tokens = [
+            t for t in str(school_name).upper().split()
+            if len(t) > 3 and t not in {"HIGH", "SCHOOL", "ZPHS", "GOVT", "MANDAL", "ZPP", "GHS"}
+        ]
+        if tokens:
+            scores = df_sa1[name_col].apply(lambda s: sum(1 for t in tokens if t in str(s).upper()))
+            best_idx = scores.idxmax()
+            if scores.loc[best_idx] >= max(1, len(tokens) - 1):
+                match = df_sa1.loc[[best_idx]]
+
+    if match.empty:
+        return empty_cat
+
+    r = match.iloc[0]
+
+    def _find_num(*include_any, exclude_any=()):
+        for c, cu in cols_u.items():
+            if any(k in cu for k in include_any) and not any(ex in cu for ex in exclude_any):
+                v = pd.to_numeric(r[c], errors="coerce")
+                if pd.notnull(v):
+                    return int(v)
+        return 0
+
+    a_val = _find_num("GRADE A", "GRADE-A", "GR A", exclude_any=("TOTAL", "%"))
+    b_val = _find_num("GRADE B", "GRADE-B", "GR B", exclude_any=("TOTAL", "%"))
+    c_val = _find_num("GRADE C", "GRADE-C", "GR C", exclude_any=("TOTAL", "%"))
+    d1_val = _find_num("D-1", "D1", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "COMP", "%"))
+    d2_val = _find_num("D-2", "D2", exclude_any=("TO D", "TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d3_val = _find_num("D-3", "D3", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d4_val = _find_num("D-4", "D4", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d5_val = _find_num("D-5", "D5", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+
+    total_val = _find_num("TOTAL", "APPEARED", "ROLL", exclude_any=("BLOOM", "D-1", "D-2", "D-5", "%"))
+    if total_val == 0:
+        total_val = a_val + b_val + c_val + d1_val + d2_val + d3_val + d4_val + d5_val
+
+    shining_val = _find_num("SHINING", exclude_any=("%",))
+    if shining_val == 0:
+        shining_val = a_val + b_val
+    rising_val = _find_num("RISING", exclude_any=("%",))
+    if rising_val == 0:
+        rising_val = c_val
+    blooming_val = _find_num("BLOOMING TOTAL", "BLOOMING", exclude_any=("%",))
+    if blooming_val == 0:
+        blooming_val = d1_val + d2_val + d3_val + d4_val + d5_val
+
+    bloom_pct = f"{(blooming_val / total_val) * 100:.2f}%" if total_val > 0 else "0.00%"
+
+    subj_kw_map = {
+        "1st Language (Telugu)": ["TELUGU", "1ST LANG", "FL", "TEL"],
+        "2nd Language (Hindi)": ["HINDI", "2ND LANG", "SL", "HIN"],
+        "English": ["ENGLISH", "ENG"],
+        "Mathematics": ["MATHS", "MATHEMATICS", "MATH"],
+        "General Science": ["SCIENCE", "SCI", "PS", "NS"],
+        "Social Studies": ["SOCIAL", "SOC"],
+        "Sanskrit / Composite": ["SANSKRIT", "COMPOSITE", "SANS"],
+    }
+
+    def _subj_counts(grp_kws, exclude_kws=()):
+        out = {}
+        for sname, skws in subj_kw_map.items():
+            val = 0
+            for c, cu in cols_u.items():
+                if any(g in cu for g in grp_kws) and any(sk in cu for sk in skws) and not any(ex in cu for ex in exclude_kws):
+                    num = pd.to_numeric(r[c], errors="coerce")
+                    if pd.notnull(num):
+                        val = int(num)
+                        break
+            out[sname] = val
+        return out
+
+    return {
+        "total": total_val,
+        "a": a_val, "b": b_val, "c": c_val,
+        "d1": d1_val, "d2": d2_val, "d3": d3_val, "d4": d4_val, "d5": d5_val,
+        "shining": shining_val, "rising": rising_val, "blooming": blooming_val,
+        "blooming_pct": bloom_pct,
+        "d1_subj": _subj_counts(("D-1", "D1")),
+        "d24_subj": _subj_counts(("D-2", "D2", "D-3", "D-4", "2+")),
+        "d5_subj": _subj_counts(("D-5", "D5")),
+    }
+
+
 def _load_leap_df():
     """Loads LEAP DOWNLOADS ABSTRACT.xlsx once and returns (df, source_label, leap_col, u_col, s_col)."""
     fname = _find_file("LEAP DOWNLOADS ABSTRACT.xlsx")
@@ -311,7 +456,7 @@ def _set_table_fixed_widths(table, col_widths_inches):
             cell.width = Inches(w)
 
 
-def _set_cell_margins(cell, top=55, bottom=55, left=90, right=90):
+def _set_cell_margins(cell, top=50, bottom=50, left=85, right=85):
     tcPr = cell._tc.get_or_add_tcPr()
     for old in tcPr.findall(qn("w:tcMar")):
         tcPr.remove(old)
@@ -369,7 +514,7 @@ def _build_school_profile_docx(data):
     r_sub.font.size = Pt(13)
     r_sub.font.color.rgb = RGBColor(31, 78, 120)
 
-    # 1. SCHOOL PARTICULARS (Total width = 7.17 in)
+    # 1. SCHOOL PARTICULARS
     _add_sec_title(doc, "SCHOOL PARTICULARS:", space_before=4)
     t_part = doc.add_table(rows=4, cols=2)
     t_part.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -393,7 +538,7 @@ def _build_school_profile_docx(data):
         p1.add_run(v)
     _set_table_fixed_widths(t_part, [2.67, 4.50])
 
-    # 2. ENROLMENT PARTICULARS (4 cols, Total width = 7.17 in)
+    # 2. ENROLMENT PARTICULARS
     _add_sec_title(doc, "ENROLMENT PARTICULARS:")
     t_enr = doc.add_table(rows=1, cols=4)
     t_enr.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -424,7 +569,7 @@ def _build_school_profile_docx(data):
                 r.bold = True
     _set_table_fixed_widths(t_enr, [1.77, 1.90, 1.75, 1.75])
 
-    # 3. STAFF DETAILS (Total width = 7.17 in)
+    # 3. STAFF DETAILS
     _add_sec_title(doc, "STAFF DETAILS:")
     t_st = doc.add_table(rows=2, cols=4)
     t_st.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -448,7 +593,7 @@ def _build_school_profile_docx(data):
         p.add_run(str(val)).bold = (i == 0)
     _set_table_fixed_widths(t_st, [2.37, 1.60, 1.60, 1.60])
 
-    # 4. TALLIKI VANDANAM (Total width = 7.17 in)
+    # 4. TALLIKI VANDANAM
     _add_sec_title(doc, "TALLIKI VANDANAM:")
     t_tv = doc.add_table(rows=1, cols=4)
     t_tv.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -474,7 +619,7 @@ def _build_school_profile_docx(data):
             p.add_run(str(val))
     _set_table_fixed_widths(t_tv, [1.50, 1.67, 2.00, 2.00])
 
-    # 5. SSC RESULTS (Total width = 7.17 in)
+    # 5. SSC RESULTS
     _add_sec_title(doc, "SSC RESULTS:")
     t_ssc = doc.add_table(rows=1, cols=4)
     t_ssc.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -502,37 +647,146 @@ def _build_school_profile_docx(data):
                 r.bold = True
     _set_table_fixed_widths(t_ssc, [1.77, 1.80, 1.80, 1.80])
 
-    # 6. SA-1 RESULT (MISSION MARCH 2027) (Total width = 7.17 in)
-    _add_sec_title(doc, "SA-1 RESULT (MISSION MARCH 2027):")
-    t_sa1 = doc.add_table(rows=2, cols=4)
-    t_sa1.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _set_table_borders(t_sa1)
-    for i, h in enumerate(["Exam / Initiative", "No. Appeared", "No. Passed", "Pass Percentage"]):
-        c = t_sa1.rows[0].cells[i]
-        _set_cell_bg(c, "142D55")
-        _set_cell_margins(c)
-        p = c.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(0)
-        r = p.add_run(h)
-        r.bold = True
-        r.font.color.rgb = RGBColor(255, 255, 255)
-    sa1_vals = ["SA-1 (2026-27)", data["sa1_app"], data["sa1_pass"], data["sa1_pct"]]
-    for i, val in enumerate(sa1_vals):
-        c = t_sa1.rows[1].cells[i]
-        _set_cell_margins(c)
-        p = c.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_after = Pt(0)
-        r = p.add_run(str(val))
-        if i == 0:
-            r.bold = True
-    _set_table_fixed_widths(t_sa1, [1.97, 1.73, 1.73, 1.74])
+    # 6. SA-1 RESULT (MISSION MARCH 2027) - CATEGORISATION + 3 TABLES (Total width = 7.17 in)
+    _add_sec_title(doc, "2. AS PER SA-1 MARKS (HMs SUBMITTED MARKS - CATEGORISATION):")
+    sa1_c = data["sa1_cat"]
+    p_sum = doc.add_paragraph()
+    p_sum.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p_sum.paragraph_format.space_after = Pt(2)
+    rs = p_sum.add_run(
+        f"Shining: {sa1_c['shining']}   |   Rising: {sa1_c['rising']}   |   "
+        f"Blooming: {sa1_c['blooming']} ({sa1_c['blooming_pct']})"
+    )
+    rs.bold = True
+    rs.font.size = Pt(9.5)
+    rs.font.color.rgb = RGBColor(180, 0, 0)
+
+    t_cat = doc.add_table(rows=2, cols=11)
+    t_cat.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_borders(t_cat)
+    cat_headers = [
+        "Total", "Grade A", "Grade B", "Grade C",
+        "D-1 (1 Fail)", "D-2 (2 Fail)", "D-3 (3 Fail)", "D-4 (4+ Fail)",
+        "D-5 (35-44%)", "Blooming Total", "Blooming %"
+    ]
+    cat_vals = [
+        sa1_c["total"], sa1_c["a"], sa1_c["b"], sa1_c["c"],
+        sa1_c["d1"], sa1_c["d2"], sa1_c["d3"], sa1_c["d4"],
+        sa1_c["d5"], sa1_c["blooming"], sa1_c["blooming_pct"]
+    ]
+    for i, h in enumerate(cat_headers):
+        ch = t_cat.rows[0].cells[i]
+        _set_cell_bg(ch, "142D55")
+        _set_cell_margins(ch, top=35, bottom=35, left=25, right=25)
+        ph = ch.paragraphs[0]
+        ph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        ph.paragraph_format.space_after = Pt(0)
+        rh = ph.add_run(h)
+        rh.bold = True
+        rh.font.size = Pt(7.5)
+        rh.font.color.rgb = RGBColor(255, 255, 255)
+
+        cv = t_cat.rows[1].cells[i]
+        if i >= 4:
+            _set_cell_bg(cv, "FFF0F0")
+        _set_cell_margins(cv, top=40, bottom=40, left=25, right=25)
+        pv = cv.paragraphs[0]
+        pv.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pv.paragraph_format.space_after = Pt(0)
+        rv = pv.add_run(str(cat_vals[i]))
+        rv.bold = True
+        rv.font.size = Pt(8.5)
+        if i >= 4:
+            rv.font.color.rgb = RGBColor(160, 0, 0)
+    _set_table_fixed_widths(t_cat, [0.55, 0.58, 0.58, 0.58, 0.68, 0.68, 0.68, 0.72, 0.72, 0.72, 0.68])
+
+    p_gap = doc.add_paragraph()
+    p_gap.paragraph_format.space_after = Pt(3)
+
+    # 3 side-by-side subject tables inside a borderless outer 1x3 layout table
+    outer = doc.add_table(rows=1, cols=3)
+    outer.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_fixed_widths(outer, [2.39, 2.39, 2.39])
+    outer._tbl.tblPr.append(parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
+        '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
+        '</w:tblBorders>'
+    ))
+
+    subjects = [
+        "1st Language (Telugu)", "2nd Language (Hindi)", "English",
+        "Mathematics", "General Science", "Social Studies", "Sanskrit / Composite"
+    ]
+    box_defs = [
+        ("1. D-1 (1 SUBJECT FAILED)", "Failed", "1F4E78", sa1_c["d1_subj"], "TOTAL D-1 STUDENTS", sa1_c["d1"]),
+        ("2. D-2 TO D-4 (2+ SUBJECTS FAILED)", "Failed", "A61C1C", sa1_c["d24_subj"], "TOTAL D-2 TO D-4 STUDENTS", sa1_c["d2"] + sa1_c["d3"] + sa1_c["d4"]),
+        ("3. D-5 (35-44% LOW PASS)", "Students", "B45F06", sa1_c["d5_subj"], "TOTAL D-5 STUDENTS", sa1_c["d5"]),
+    ]
+    for idx, (btitle, val_hdr, hdr_hex, s_map, tot_lbl, tot_val) in enumerate(box_defs):
+        ocell = outer.rows[0].cells[idx]
+        _set_cell_margins(ocell, top=0, bottom=0, left=30, right=30)
+        ocell.paragraphs[0].paragraph_format.space_after = Pt(0)
+        sub_t = ocell.add_table(rows=2 + len(subjects) + 1, cols=2)
+        _set_table_borders(sub_t, color="B7C3D0", sz="4")
+        c_top = sub_t.rows[0].cells[0].merge(sub_t.rows[0].cells[1])
+        _set_cell_bg(c_top, hdr_hex)
+        _set_cell_margins(c_top, top=30, bottom=30, left=35, right=35)
+        pt = c_top.paragraphs[0]
+        pt.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pt.paragraph_format.space_after = Pt(0)
+        rt = pt.add_run(btitle)
+        rt.bold = True
+        rt.font.size = Pt(7.5)
+        rt.font.color.rgb = RGBColor(255, 255, 255)
+
+        for ci, ch_txt in enumerate(["Subject", val_hdr]):
+            cc = sub_t.rows[1].cells[ci]
+            _set_cell_bg(cc, "1F2937")
+            _set_cell_margins(cc, top=25, bottom=25, left=35, right=35)
+            pc = cc.paragraphs[0]
+            pc.alignment = WD_ALIGN_PARAGRAPH.LEFT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER
+            pc.paragraph_format.space_after = Pt(0)
+            rc = pc.add_run(ch_txt)
+            rc.bold = True
+            rc.font.size = Pt(7.5)
+            rc.font.color.rgb = RGBColor(255, 255, 255)
+
+        for si, sname in enumerate(subjects):
+            sval = s_map.get(sname, 0)
+            r_cells = sub_t.rows[2 + si].cells
+            bg_row = "FFF4E5" if (idx == 2 and sval > 0) else ("FFFFFF" if si % 2 == 0 else "F8FAFC")
+            for ci, txt in enumerate([sname, str(sval)]):
+                cc = r_cells[ci]
+                _set_cell_bg(cc, bg_row)
+                _set_cell_margins(cc, top=22, bottom=22, left=35, right=35)
+                pc = cc.paragraphs[0]
+                pc.alignment = WD_ALIGN_PARAGRAPH.LEFT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER
+                pc.paragraph_format.space_after = Pt(0)
+                rc = pc.add_run(txt)
+                rc.font.size = Pt(7.5)
+                if sval > 0:
+                    rc.bold = True
+
+        t_cells = sub_t.rows[2 + len(subjects)].cells
+        for ci, txt in enumerate([tot_lbl, str(tot_val)]):
+            cc = t_cells[ci]
+            _set_cell_bg(cc, "EEF3F9")
+            _set_cell_margins(cc, top=25, bottom=25, left=35, right=35)
+            pc = cc.paragraphs[0]
+            pc.alignment = WD_ALIGN_PARAGRAPH.LEFT if ci == 0 else WD_ALIGN_PARAGRAPH.CENTER
+            pc.paragraph_format.space_after = Pt(0)
+            rc = pc.add_run(txt)
+            rc.bold = True
+            rc.font.size = Pt(7.5)
+            if ci == 1:
+                rc.font.color.rgb = RGBColor(20, 45, 85) if idx == 0 else (RGBColor(160, 0, 0) if idx == 1 else RGBColor(180, 95, 6))
+        _set_table_fixed_widths(sub_t, [1.72, 0.56])
 
     # ---------------- PAGE 2 ----------------
     doc.add_page_break()
 
-    # 7. School Infrastructure (Total width = 7.17 in)
+    # 7. School Infrastructure
     _add_sec_title(doc, "School Infrastructure:", space_before=4)
     t_inf = doc.add_table(rows=len(data["infra_rows"]), cols=2)
     t_inf.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -551,7 +805,7 @@ def _build_school_profile_docx(data):
         p1.add_run(str(v))
     _set_table_fixed_widths(t_inf, [4.17, 3.00])
 
-    # 8. SRKVM Kits (Total width = 7.17 in)
+    # 8. SRKVM Kits
     _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):")
     p_items = doc.add_paragraph()
     p_items.paragraph_format.space_after = Pt(4)
@@ -574,7 +828,7 @@ def _build_school_profile_docx(data):
         p1.add_run(v).bold = True
     _set_table_fixed_widths(t_srk, [4.17, 3.00])
 
-    # 9. LEAP App Downloads (Total width = 7.17 in)
+    # 9. LEAP App Downloads
     _add_sec_title(doc, "Total No. of LEAP app downloads by Students:")
     t_leap = doc.add_table(rows=2, cols=3)
     t_leap.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -618,7 +872,7 @@ def _extract_school_payload(
     df_cadre, df_24, df_25, df_26, df_sa1, df_leap, leap_col, leap_u_col, leap_s_col,
     est_year="", hm_name="", smc_ch="", tv25_m="", tv25_a="", tv26_m="", tv26_a="",
     classrooms="", sci_lab="YES", comp_lab="YES", pal_lab="", leap_override=None,
-    sa1_app_override=None, sa1_pass_override=None, achievements=None
+    sa1_cat_override=None, achievements=None
 ):
     sel_udise = str(u_row[udise_col]).split(".")[0].strip()
     school_name = str(u_row[school_col]).strip()
@@ -662,10 +916,8 @@ def _extract_school_payload(
     r25 = _extract_ssc_row(df_25, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
     r26 = _extract_ssc_2026_row(df_26, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
 
-    auto_sa1 = _extract_ssc_row(df_sa1, school_name, udise_code=sel_udise) or {"appeared": 0, "passed": 0, "pct": "0.00%"}
-    sa1_app = int(sa1_app_override) if sa1_app_override is not None else auto_sa1["appeared"]
-    sa1_pass = int(sa1_pass_override) if sa1_pass_override is not None else auto_sa1["passed"]
-    sa1_pct = f"{(sa1_pass / sa1_app) * 100:.2f}%" if sa1_app > 0 else auto_sa1["pct"]
+    auto_sa1_cat = _extract_sa1_categorisation(df_sa1, school_name, udise_code=sel_udise)
+    sa1_cat = sa1_cat_override if sa1_cat_override is not None else auto_sa1_cat
 
     auto_leap = _get_leap_value(df_leap, leap_col, leap_u_col, leap_s_col, sel_udise, school_name)
     leap_dl = int(leap_override) if leap_override is not None else (auto_leap if auto_leap is not None else 0)
@@ -691,10 +943,8 @@ def _extract_school_payload(
             ["2024-2025", r25["appeared"], r25["passed"], r25["pct"]],
             ["2025-26", r26["appeared"], r26["passed"], r26["pct"]],
         ],
-        "auto_sa1": auto_sa1,
-        "sa1_app": sa1_app,
-        "sa1_pass": sa1_pass,
-        "sa1_pct": sa1_pct,
+        "auto_sa1_cat": auto_sa1_cat,
+        "sa1_cat": sa1_cat,
         "infra_rows": [
             ("Total Classrooms Available", classrooms),
             ("Science Lab", sci_lab),
@@ -734,7 +984,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     st.subheader("🏫 High School Profile Generator (Word .docx)")
     st.caption(
         "Auto-fills UDISE Roll, Cadre Strength (S/W/V), 3-Year SSC Results "
-        "(2023-24, 2024-25, 2025-26), SA-1 Result (Mission March 2027), SRKVM Kits, and LEAP App Downloads."
+        "(2023-24, 2024-25, 2025-26), SA-1 Categorisation (Shining / Rising / Blooming & D-1 to D-5), SRKVM Kits, and LEAP App Downloads."
     )
 
     if df_udise is None:
@@ -759,7 +1009,6 @@ def render_school_profile_tab(df_udise, df_cadre):
     with c2:
         sel_sch_label = st.selectbox("Select High School:", sch_options, key="sp_school")
 
-    # Load shared reference Excel files once
     p24 = _find_file("SSC 2024 RESULT.xls")
     p25 = _find_file("SSC 2025 RESULT.xls")
     p26 = _find_file("SSC_2026_RESULT.xlsx")
@@ -768,7 +1017,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     df_24, _ = _read_best_sheet(p24, "GOVT SCHOOL WISE ABST") if p24 else (None, None)
     df_25, _ = _read_best_sheet(p25, "% Wise Govt. Mgt. Schools") if p25 else (None, None)
     df_26, _ = _load_ssc_2026(p26)
-    df_sa1, sa1_sh = _read_best_sheet(psa1) if psa1 else (None, None)
+    df_sa1, sa1_sh = _load_sa1_cat_df(psa1) if psa1 else (None, None)
     df_leap, leap_src, leap_col, leap_u_col, leap_s_col = _load_leap_df()
 
     sel_udise = sel_sch_label.split("(")[-1].replace(")", "").strip()
@@ -781,19 +1030,18 @@ def render_school_profile_tab(df_udise, df_cadre):
     school_name = base_payload["school_name"]
     final_total_roll = base_payload["total_roll"]
     default_leap = base_payload["auto_leap"] if base_payload["auto_leap"] is not None else 0
-    default_sa1_app = base_payload["auto_sa1"]["appeared"]
-    default_sa1_pass = base_payload["auto_sa1"]["passed"]
+    ac = base_payload["auto_sa1_cat"]
 
     st.info(
-        f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM Beneficiary & Received): **{final_total_roll}**"
-        + (f" | LEAP auto-loaded: **{default_leap}**" if base_payload["auto_leap"] is not None else "")
-        + (f" | SA-1 file: `{psa1}`" if psa1 else "")
+        f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM): **{final_total_roll}**"
+        + (f" | LEAP: **{default_leap}**" if base_payload["auto_leap"] is not None else "")
+        + (f" | SA-1 (`{psa1}`): Shining **{ac['shining']}**, Rising **{ac['rising']}**, Blooming **{ac['blooming']}**" if psa1 else "")
     )
 
-    with st.expander("🛠️ SA-1 Data Check", expanded=False):
+    with st.expander("🛠️ SA-1 Data Check (REVIEW REPORT.xlsx)", expanded=False):
         st.write("**SA-1 File:**", psa1 or "Not found in repo", "| **Sheet:**", sa1_sh)
         st.write("**Columns:**", list(df_sa1.columns) if df_sa1 is not None else [])
-        st.write("**Matched:**", base_payload["auto_sa1"])
+        st.write("**Extracted:**", ac)
 
     with st.expander("✏️ Fill / Edit Manual Details (HM, SMC, Talliki Vandanam, SA-1, Infrastructure, LEAP, Achievements)", expanded=True):
         m1, m2, m3 = st.columns(3)
@@ -808,12 +1056,32 @@ def render_school_profile_tab(df_udise, df_cadre):
         tv26_m = tv3.text_input("2026-27 Eligible Mothers", "", key="sp_tv26m")
         tv26_a = st.text_input("2026-27 Total Amount", "", key="sp_tv26a")
 
-        st.markdown("**SA-1 RESULT (Mission March 2027)**")
-        s1, s2, s3 = st.columns(3)
-        sa1_app = s1.number_input("SA-1 Appeared", min_value=0, value=int(default_sa1_app), key=f"sp_sa1_app_{sel_udise}_{default_sa1_app}")
-        sa1_pass = s2.number_input("SA-1 Passed", min_value=0, value=int(default_sa1_pass), key=f"sp_sa1_pass_{sel_udise}_{default_sa1_pass}")
-        sa1_pct_disp = f"{(sa1_pass / sa1_app) * 100:.2f}%" if sa1_app > 0 else "0.00%"
-        s3.metric("SA-1 Pass %", sa1_pct_disp)
+        st.markdown("**SA-1 Categorisation (Mission March 2027)**")
+        c_row1 = st.columns(5)
+        sa1_tot = c_row1[0].number_input("Total", min_value=0, value=int(ac["total"]), key=f"sa1_tot_{sel_udise}_{ac['total']}")
+        sa1_a = c_row1[1].number_input("Grade A", min_value=0, value=int(ac["a"]), key=f"sa1_a_{sel_udise}_{ac['a']}")
+        sa1_b = c_row1[2].number_input("Grade B", min_value=0, value=int(ac["b"]), key=f"sa1_b_{sel_udise}_{ac['b']}")
+        sa1_c = c_row1[3].number_input("Grade C", min_value=0, value=int(ac["c"]), key=f"sa1_c_{sel_udise}_{ac['c']}")
+        sa1_d5 = c_row1[4].number_input("D-5 (35-44%)", min_value=0, value=int(ac["d5"]), key=f"sa1_d5_{sel_udise}_{ac['d5']}")
+
+        c_row2 = st.columns(4)
+        sa1_d1 = c_row2[0].number_input("D-1 (1 Fail)", min_value=0, value=int(ac["d1"]), key=f"sa1_d1_{sel_udise}_{ac['d1']}")
+        sa1_d2 = c_row2[1].number_input("D-2 (2 Fail)", min_value=0, value=int(ac["d2"]), key=f"sa1_d2_{sel_udise}_{ac['d2']}")
+        sa1_d3 = c_row2[2].number_input("D-3 (3 Fail)", min_value=0, value=int(ac["d3"]), key=f"sa1_d3_{sel_udise}_{ac['d3']}")
+        sa1_d4 = c_row2[3].number_input("D-4 (4+ Fail)", min_value=0, value=int(ac["d4"]), key=f"sa1_d4_{sel_udise}_{ac['d4']}")
+
+        shining_ov = sa1_a + sa1_b
+        rising_ov = sa1_c
+        blooming_ov = sa1_d1 + sa1_d2 + sa1_d3 + sa1_d4 + sa1_d5
+        bloom_pct_ov = f"{(blooming_ov / sa1_tot) * 100:.2f}%" if sa1_tot > 0 else "0.00%"
+        st.caption(f"Auto Summary: **Shining: {shining_ov}** | **Rising: {rising_ov}** | **Blooming: {blooming_ov} ({bloom_pct_ov})**")
+
+        sa1_cat_override = {
+            "total": int(sa1_tot), "a": int(sa1_a), "b": int(sa1_b), "c": int(sa1_c),
+            "d1": int(sa1_d1), "d2": int(sa1_d2), "d3": int(sa1_d3), "d4": int(sa1_d4), "d5": int(sa1_d5),
+            "shining": shining_ov, "rising": rising_ov, "blooming": blooming_ov, "blooming_pct": bloom_pct_ov,
+            "d1_subj": ac["d1_subj"], "d24_subj": ac["d24_subj"], "d5_subj": ac["d5_subj"],
+        }
 
         st.markdown("**School Infrastructure & LEAP App**")
         i1, i2, i3, i4 = st.columns(4)
@@ -841,7 +1109,7 @@ def render_school_profile_tab(df_udise, df_cadre):
         est_year=est_year, hm_name=hm_name, smc_ch=smc_ch,
         tv25_m=tv25_m, tv25_a=tv25_a, tv26_m=tv26_m, tv26_a=tv26_a,
         classrooms=classrooms, sci_lab=sci_lab, comp_lab=comp_lab, pal_lab=pal_lab,
-        leap_override=leap_dl, sa1_app_override=sa1_app, sa1_pass_override=sa1_pass,
+        leap_override=leap_dl, sa1_cat_override=sa1_cat_override,
         achievements=ach_text.splitlines()
     )
 
