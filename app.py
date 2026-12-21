@@ -3370,9 +3370,10 @@ with tab5:
 # ----------------------- TAB 6: SCHOOL REVIEW CARDS ---------------------------
 # ==============================================================================
 with tab6:
-    src_t1, src_t2 = st.tabs([
+    src_t1, src_t2, src_t3 = st.tabs([
         "School Review Cards",
-        "SLIP TEST ANALYSIS - MISSION MARCH"
+        "SLIP TEST ANALYSIS - MISSION MARCH",
+        "📄 School Profile (Word .docx)"
     ])
 
     with src_t1:
@@ -3384,6 +3385,10 @@ with tab6:
         import slip_test_analysis
         importlib.reload(slip_test_analysis)
         slip_test_analysis.render_slip_test_analysis_tab()
+
+    with src_t3:
+        from school_profile import render_school_profile_tab
+        render_school_profile_tab(df_udise=df, df_cadre=df_cadre)
 
 # ==============================================================================
 # ----------------------- TAB 7: DISTRICT PROFILE ------------------------------
