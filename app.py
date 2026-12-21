@@ -3291,3 +3291,6 @@ with tab6:
         import slip_test_analysis
         importlib.reload(slip_test_analysis)
         slip_test_analysis.render_slip_test_analysis_tab()
+with tab6:
+    from district_profile import render_district_profile_page
+    render_district_profile_page("SCHOOL EDUCATION - WEST GODAVARI - NOTES.pdf")
