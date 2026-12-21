@@ -220,7 +220,6 @@ def _lookup_leap_downloads(udise_code, school_name):
             return None, fname, [], raw_preview
 
         cols = list(best_df.columns)
-        # Prioritize 'Achieved Students'
         leap_col = next(
             (c for c in cols if "ACHIEVED" in c.upper() and "STUDENT" in c.upper()),
             next(
@@ -259,7 +258,7 @@ def _set_cell_bg(cell, fill_hex):
     tcPr.append(shd)
 
 
-def _set_cell_margins(cell, top=55, bottom=55, left=80, right=80):
+def _set_cell_margins(cell, top=75, bottom=75, left=100, right=100):
     tcPr = cell._tc.get_or_add_tcPr()
     tcMar = OxmlElement("w:tcMar")
     for m, val in [("top", top), ("bottom", bottom), ("left", left), ("right", right)]:
@@ -287,11 +286,11 @@ def _set_table_borders(table, color="1F4E78", sz="4"):
 
 def _add_sec_title(doc, title_text):
     p = doc.add_paragraph()
-    p.paragraph_format.space_before = Pt(8)
-    p.paragraph_format.space_after = Pt(2)
+    p.paragraph_format.space_before = Pt(10)
+    p.paragraph_format.space_after = Pt(3)
     r = p.add_run(title_text)
     r.bold = True
-    r.font.size = Pt(10.5)
+    r.font.size = Pt(12.5)
     r.font.color.rgb = RGBColor(20, 45, 85)
     return p
 
@@ -308,22 +307,22 @@ def _build_school_profile_docx(data):
 
     style = doc.styles["Normal"]
     style.font.name = "Calibri"
-    style.font.size = Pt(9.5)
+    style.font.size = Pt(11)
 
     p_t = doc.add_paragraph()
     p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_t.paragraph_format.space_after = Pt(1)
+    p_t.paragraph_format.space_after = Pt(2)
     r_t = p_t.add_run("SCHOOL PROFILE")
     r_t.bold = True
-    r_t.font.size = Pt(14)
+    r_t.font.size = Pt(18)
     r_t.font.color.rgb = RGBColor(20, 45, 85)
 
     p_sub = doc.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_after = Pt(8)
+    p_sub.paragraph_format.space_after = Pt(10)
     r_sub = p_sub.add_run(f"{data['school_name']}, {data['mandal']} MANDAL")
     r_sub.bold = True
-    r_sub.font.size = Pt(11.5)
+    r_sub.font.size = Pt(13.5)
     r_sub.font.color.rgb = RGBColor(31, 78, 120)
 
     _add_sec_title(doc, "SCHOOL PARTICULARS:")
@@ -338,7 +337,7 @@ def _build_school_profile_docx(data):
     ]
     for i, (k, v) in enumerate(part_rows):
         c0, c1 = t_part.rows[i].cells
-        c0.width, c1.width = Inches(2.5), Inches(4.67)
+        c0.width, c1.width = Inches(2.6), Inches(4.57)
         _set_cell_bg(c0, "EEF3F9")
         _set_cell_margins(c0)
         _set_cell_margins(c1)
@@ -453,7 +452,7 @@ def _build_school_profile_docx(data):
 
     _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):")
     p_items = doc.add_paragraph()
-    p_items.paragraph_format.space_after = Pt(3)
+    p_items.paragraph_format.space_after = Pt(4)
     p_items.add_run("Items given - Textbooks, Notebooks, Uniforms, Belt, Shoes, Socks (02 pairs), Dictionary.").italic = True
 
     t_srk = doc.add_table(rows=2, cols=2)
@@ -494,7 +493,7 @@ def _build_school_profile_docx(data):
         if ach.strip():
             pa = doc.add_paragraph()
             pa.paragraph_format.left_indent = Inches(0.2)
-            pa.paragraph_format.space_after = Pt(2)
+            pa.paragraph_format.space_after = Pt(3)
             pa.add_run(f"{idx}. {ach.strip()}")
 
     buf = io.BytesIO()
