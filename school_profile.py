@@ -20,7 +20,6 @@ def _find_file(filename):
 
 
 def _find_sa1_file():
-    # Prefer REVIEW REPORT.xlsx since School Review Cards loads SA-1 data from it
     rr = _find_file("REVIEW REPORT.xlsx")
     if rr:
         return rr
@@ -200,12 +199,17 @@ def _extract_ssc_row(df_s, school_name, udise_code=None, ssc_code=None):
 
 
 def _load_sa1_cat_df(actual_path):
-    """Scans all sheets in REVIEW REPORT.xlsx for D-1 / GRADE A / BLOOMING categorisation (skipping SA1 ANALYSIS)."""
+    """Loads STARS sheet from REVIEW REPORT.xlsx (or scans for D-1 / BLOOMING)."""
     if not actual_path:
         return None, None, []
     try:
         xls = pd.ExcelFile(actual_path)
         all_sheets = list(xls.sheet_names)
+        if "STARS" in all_sheets:
+            df_tmp = pd.read_excel(actual_path, sheet_name="STARS")
+            df_tmp.columns = [" ".join(str(c).replace("\n", " ").split()).strip() for c in df_tmp.columns]
+            return df_tmp, "STARS", all_sheets
+
         best_df, best_sh, best_score = None, None, -1
         kw_list = ("GRADE A", "GRADE B", "GRADE C", "D-1", "D1", "D-2", "D-3", "D-4", "D-5", "BLOOMING", "SHINING", "RISING")
         for sh in all_sheets:
@@ -268,6 +272,14 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
 
     r = match.iloc[0]
 
+    def _exact_num(col_name):
+        for c in df_sa1.columns:
+            if str(c).strip().upper() == col_name.upper():
+                v = pd.to_numeric(r[c], errors="coerce")
+                if pd.notnull(v):
+                    return int(v)
+        return 0
+
     def _find_num(*include_any, exclude_any=()):
         for c, cu in cols_u.items():
             if any(k in cu for k in include_any) and not any(ex in cu for ex in exclude_any):
@@ -276,53 +288,31 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
                     return int(v)
         return 0
 
-    a_val = _find_num("GRADE A", "GRADE-A", "GR A", exclude_any=("TOTAL", "%"))
-    b_val = _find_num("GRADE B", "GRADE-B", "GR B", exclude_any=("TOTAL", "%"))
-    c_val = _find_num("GRADE C", "GRADE-C", "GR C", exclude_any=("TOTAL", "%"))
-    d1_val = _find_num("D-1", "D1", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "COMP", "%"))
-    d2_val = _find_num("D-2", "D2", exclude_any=("TO D", "TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d3_val = _find_num("D-3", "D3", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d4_val = _find_num("D-4", "D4", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
-    d5_val = _find_num("D-5", "D5", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    # Exact match for STARS sheet columns ("A", "B", "C") with fallback
+    a_val = _exact_num("A") or _find_num("GRADE A", "GRADE-A", "GR A", exclude_any=("TOTAL", "%"))
+    b_val = _exact_num("B") or _find_num("GRADE B", "GRADE-B", "GR B", exclude_any=("TOTAL", "%"))
+    c_val = _exact_num("C") or _find_num("GRADE C", "GRADE-C", "GR C", exclude_any=("TOTAL", "%"))
+    d1_val = _exact_num("D-1") or _find_num("D-1", "D1", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "COMP", "%"))
+    d2_val = _exact_num("D-2") or _find_num("D-2", "D2", exclude_any=("TO D", "TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d3_val = _exact_num("D-3") or _find_num("D-3", "D3", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d4_val = _exact_num("D-4") or _find_num("D-4", "D4", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
+    d5_val = _exact_num("D-5") or _find_num("D-5", "D5", exclude_any=("TEL", "HIN", "ENG", "MAT", "SCI", "SOC", "SAN", "%"))
 
-    total_val = _find_num("TOTAL", "APPEARED", "ROLL", exclude_any=("BLOOM", "D-1", "D-2", "D-5", "%"))
+    total_val = _exact_num("Total Students") or _find_num("TOTAL", "APPEARED", "ROLL", exclude_any=("BLOOM", "D-1", "D-2", "D-5", "%"))
     if total_val == 0:
         total_val = a_val + b_val + c_val + d1_val + d2_val + d3_val + d4_val + d5_val
 
-    shining_val = _find_num("SHINING", exclude_any=("%",))
+    shining_val = _find_num("SHINING STARS", "SHINING", exclude_any=("%",))
     if shining_val == 0:
-        shining_val = a_val + b_val
-    rising_val = _find_num("RISING", exclude_any=("%",))
+        shining_val = a_val
+    rising_val = _find_num("RISING STARS", "RISING", exclude_any=("%",))
     if rising_val == 0:
-        rising_val = c_val
-    blooming_val = _find_num("BLOOMING TOTAL", "BLOOMING", exclude_any=("%",))
+        rising_val = b_val + c_val
+    blooming_val = _find_num("BLOOMING STARS", "BLOOMING TOTAL", "BLOOMING", exclude_any=("%",))
     if blooming_val == 0:
         blooming_val = d1_val + d2_val + d3_val + d4_val + d5_val
 
     bloom_pct = f"{(blooming_val / total_val) * 100:.2f}%" if total_val > 0 else "0.00%"
-
-    subj_kw_map = {
-        "1st Language (Telugu)": ["TELUGU", "1ST LANG", "FL", "TEL"],
-        "2nd Language (Hindi)": ["HINDI", "2ND LANG", "SL", "HIN"],
-        "English": ["ENGLISH", "ENG"],
-        "Mathematics": ["MATHS", "MATHEMATICS", "MATH"],
-        "General Science": ["SCIENCE", "SCI", "PS", "NS"],
-        "Social Studies": ["SOCIAL", "SOC"],
-        "Sanskrit / Composite": ["SANSKRIT", "COMPOSITE", "SANS"],
-    }
-
-    def _subj_counts(grp_kws, exclude_kws=()):
-        out = {}
-        for sname, skws in subj_kw_map.items():
-            val = 0
-            for c, cu in cols_u.items():
-                if any(g in cu for g in grp_kws) and any(sk in cu for sk in skws) and not any(ex in cu for ex in exclude_kws):
-                    num = pd.to_numeric(r[c], errors="coerce")
-                    if pd.notnull(num):
-                        val = int(num)
-                        break
-            out[sname] = val
-        return out
 
     return {
         "total": total_val,
@@ -330,9 +320,9 @@ def _extract_sa1_categorisation(df_sa1, school_name, udise_code=None):
         "d1": d1_val, "d2": d2_val, "d3": d3_val, "d4": d4_val, "d5": d5_val,
         "shining": shining_val, "rising": rising_val, "blooming": blooming_val,
         "blooming_pct": bloom_pct,
-        "d1_subj": _subj_counts(("D-1", "D1")),
-        "d24_subj": _subj_counts(("D-2", "D2", "D-3", "D-4", "2+")),
-        "d5_subj": _subj_counts(("D-5", "D5")),
+        "d1_subj": dict(zero_subj),
+        "d24_subj": dict(zero_subj),
+        "d5_subj": dict(zero_subj),
     }
 
 
@@ -452,7 +442,7 @@ def _set_table_fixed_widths(table, col_widths_inches):
             cell.width = Inches(w)
 
 
-def _set_cell_margins(cell, top=50, bottom=50, left=85, right=85):
+def _set_cell_margins(cell, top=55, bottom=55, left=90, right=90):
     tcPr = cell._tc.get_or_add_tcPr()
     for old in tcPr.findall(qn("w:tcMar")):
         tcPr.remove(old)
@@ -465,10 +455,10 @@ def _set_cell_margins(cell, top=50, bottom=50, left=85, right=85):
     tcPr.append(tcMar)
 
 
-def _add_sec_title(doc, title_text, space_before=8):
+def _add_sec_title(doc, title_text, space_before=10):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(space_before)
-    p.paragraph_format.space_after = Pt(2)
+    p.paragraph_format.space_after = Pt(2.5)
     p.paragraph_format.keep_with_next = True
     r = p.add_run(title_text)
     r.bold = True
@@ -496,7 +486,7 @@ def _build_school_profile_docx(data):
     # ---------------- PAGE 1 ----------------
     p_t = doc.add_paragraph()
     p_t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_t.paragraph_format.space_after = Pt(1)
+    p_t.paragraph_format.space_after = Pt(2)
     r_t = p_t.add_run("SCHOOL PROFILE")
     r_t.bold = True
     r_t.font.size = Pt(17)
@@ -504,7 +494,7 @@ def _build_school_profile_docx(data):
 
     p_sub = doc.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_after = Pt(6)
+    p_sub.paragraph_format.space_after = Pt(8)
     r_sub = p_sub.add_run(f"{data['school_name']}, {data['mandal']} MANDAL")
     r_sub.bold = True
     r_sub.font.size = Pt(13)
@@ -643,12 +633,15 @@ def _build_school_profile_docx(data):
                 r.bold = True
     _set_table_fixed_widths(t_ssc, [1.77, 1.80, 1.80, 1.80])
 
+    # ---------------- PAGE 2 ----------------
+    doc.add_page_break()
+
     # 6. SA-1 RESULT (MISSION MARCH 2027) - CATEGORISATION + 3 TABLES (Total width = 7.17 in)
-    _add_sec_title(doc, "2. AS PER SA-1 MARKS (HMs SUBMITTED MARKS - CATEGORISATION):")
+    _add_sec_title(doc, "SA-1 RESULT (MISSION MARCH 2027) - CATEGORISATION:", space_before=4)
     sa1_c = data["sa1_cat"]
     p_sum = doc.add_paragraph()
     p_sum.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    p_sum.paragraph_format.space_after = Pt(2)
+    p_sum.paragraph_format.space_after = Pt(3)
     rs = p_sum.add_run(
         f"Shining: {sa1_c['shining']}   |   Rising: {sa1_c['rising']}   |   "
         f"Blooming: {sa1_c['blooming']} ({sa1_c['blooming_pct']})"
@@ -673,31 +666,31 @@ def _build_school_profile_docx(data):
     for i, h in enumerate(cat_headers):
         ch = t_cat.rows[0].cells[i]
         _set_cell_bg(ch, "142D55")
-        _set_cell_margins(ch, top=35, bottom=35, left=25, right=25)
+        _set_cell_margins(ch, top=40, bottom=40, left=25, right=25)
         ph = ch.paragraphs[0]
         ph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         ph.paragraph_format.space_after = Pt(0)
         rh = ph.add_run(h)
         rh.bold = True
-        rh.font.size = Pt(7.5)
+        rh.font.size = Pt(8)
         rh.font.color.rgb = RGBColor(255, 255, 255)
 
         cv = t_cat.rows[1].cells[i]
         if i >= 4:
             _set_cell_bg(cv, "FFF0F0")
-        _set_cell_margins(cv, top=40, bottom=40, left=25, right=25)
+        _set_cell_margins(cv, top=45, bottom=45, left=25, right=25)
         pv = cv.paragraphs[0]
         pv.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pv.paragraph_format.space_after = Pt(0)
         rv = pv.add_run(str(cat_vals[i]))
         rv.bold = True
-        rv.font.size = Pt(8.5)
+        rv.font.size = Pt(9)
         if i >= 4:
             rv.font.color.rgb = RGBColor(160, 0, 0)
     _set_table_fixed_widths(t_cat, [0.55, 0.58, 0.58, 0.58, 0.68, 0.68, 0.68, 0.72, 0.72, 0.72, 0.68])
 
     p_gap = doc.add_paragraph()
-    p_gap.paragraph_format.space_after = Pt(3)
+    p_gap.paragraph_format.space_after = Pt(4)
 
     # 3 side-by-side subject tables inside a borderless outer 1x3 layout table
     outer = doc.add_table(rows=1, cols=3)
@@ -727,7 +720,7 @@ def _build_school_profile_docx(data):
         _set_table_borders(sub_t, color="B7C3D0", sz="4")
         c_top = sub_t.rows[0].cells[0].merge(sub_t.rows[0].cells[1])
         _set_cell_bg(c_top, hdr_hex)
-        _set_cell_margins(c_top, top=30, bottom=30, left=35, right=35)
+        _set_cell_margins(c_top, top=32, bottom=32, left=35, right=35)
         pt = c_top.paragraphs[0]
         pt.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pt.paragraph_format.space_after = Pt(0)
@@ -779,19 +772,16 @@ def _build_school_profile_docx(data):
                 rc.font.color.rgb = RGBColor(20, 45, 85) if idx == 0 else (RGBColor(160, 0, 0) if idx == 1 else RGBColor(180, 95, 6))
         _set_table_fixed_widths(sub_t, [1.72, 0.56])
 
-    # ---------------- PAGE 2 ----------------
-    doc.add_page_break()
-
     # 7. School Infrastructure
-    _add_sec_title(doc, "School Infrastructure:", space_before=4)
+    _add_sec_title(doc, "School Infrastructure:", space_before=10)
     t_inf = doc.add_table(rows=len(data["infra_rows"]), cols=2)
     t_inf.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_borders(t_inf)
     for i, (k, v) in enumerate(data["infra_rows"]):
         c0, c1 = t_inf.rows[i].cells
         _set_cell_bg(c0, "EEF3F9")
-        _set_cell_margins(c0)
-        _set_cell_margins(c1)
+        _set_cell_margins(c0, top=40, bottom=40, left=85, right=85)
+        _set_cell_margins(c1, top=40, bottom=40, left=85, right=85)
         p0 = c0.paragraphs[0]
         p0.paragraph_format.space_after = Pt(0)
         p0.add_run(k).bold = True
@@ -802,10 +792,12 @@ def _build_school_profile_docx(data):
     _set_table_fixed_widths(t_inf, [4.17, 3.00])
 
     # 8. SRKVM Kits
-    _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):")
+    _add_sec_title(doc, "Sarvepalli Radha Krishna Vidyardhi Mitra Kits (SRKVM):", space_before=8)
     p_items = doc.add_paragraph()
-    p_items.paragraph_format.space_after = Pt(4)
-    p_items.add_run("Items given - Textbooks, Notebooks, Uniforms, Belt, Shoes, Socks (02 pairs), Dictionary.").italic = True
+    p_items.paragraph_format.space_after = Pt(3)
+    ri = p_items.add_run("Items given - Textbooks, Notebooks, Uniforms, Belt, Shoes, Socks (02 pairs), Dictionary.")
+    ri.italic = True
+    ri.font.size = Pt(9.5)
 
     t_srk = doc.add_table(rows=2, cols=2)
     t_srk.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -813,8 +805,8 @@ def _build_school_profile_docx(data):
     for i, (k, v) in enumerate([("Total Beneficiary", str(data["total_roll"])), ("Total Received", str(data["total_roll"]))]):
         c0, c1 = t_srk.rows[i].cells
         _set_cell_bg(c0, "EEF3F9")
-        _set_cell_margins(c0)
-        _set_cell_margins(c1)
+        _set_cell_margins(c0, top=40, bottom=40, left=85, right=85)
+        _set_cell_margins(c1, top=40, bottom=40, left=85, right=85)
         p0 = c0.paragraphs[0]
         p0.paragraph_format.space_after = Pt(0)
         p0.add_run(k).bold = True
@@ -825,14 +817,14 @@ def _build_school_profile_docx(data):
     _set_table_fixed_widths(t_srk, [4.17, 3.00])
 
     # 9. LEAP App Downloads
-    _add_sec_title(doc, "Total No. of LEAP app downloads by Students:")
+    _add_sec_title(doc, "Total No. of LEAP app downloads by Students:", space_before=8)
     t_leap = doc.add_table(rows=2, cols=3)
     t_leap.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_table_borders(t_leap)
     for i, h in enumerate(["No. Of Students", "LEAP app downloaded students", "Percentage"]):
         c = t_leap.rows[0].cells[i]
         _set_cell_bg(c, "142D55")
-        _set_cell_margins(c)
+        _set_cell_margins(c, top=40, bottom=40, left=85, right=85)
         p = c.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_after = Pt(0)
@@ -841,7 +833,7 @@ def _build_school_profile_docx(data):
         r.font.color.rgb = RGBColor(255, 255, 255)
     for i, val in enumerate([str(data["total_roll"]), str(data["leap_dl"]), str(data["leap_pct"])]):
         c = t_leap.rows[1].cells[i]
-        _set_cell_margins(c)
+        _set_cell_margins(c, top=40, bottom=40, left=85, right=85)
         p = c.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_after = Pt(0)
@@ -849,12 +841,12 @@ def _build_school_profile_docx(data):
     _set_table_fixed_widths(t_leap, [2.17, 3.00, 2.00])
 
     # 10. Achievements
-    _add_sec_title(doc, "Achievements:")
+    _add_sec_title(doc, "Achievements:", space_before=8)
     for idx, ach in enumerate(data["achievements"], 1):
         if ach.strip():
             pa = doc.add_paragraph()
             pa.paragraph_format.left_indent = Inches(0.25)
-            pa.paragraph_format.space_after = Pt(3)
+            pa.paragraph_format.space_after = Pt(2.5)
             pa.add_run(f"{idx}. {ach.strip()}")
 
     buf = io.BytesIO()
@@ -1031,7 +1023,7 @@ def render_school_profile_tab(df_udise, df_cadre):
     st.info(
         f"**{school_name}** | UDISE: `{sel_udise}` | Total Roll (SRKVM): **{final_total_roll}**"
         + (f" | LEAP: **{default_leap}**" if base_payload["auto_leap"] is not None else "")
-        + (f" | SA-1 (`{psa1}`): Shining **{ac['shining']}**, Rising **{ac['rising']}**, Blooming **{ac['blooming']}**" if psa1 else "")
+        + (f" | SA-1 (`{sa1_sh}`): Shining **{ac['shining']}**, Rising **{ac['rising']}**, Blooming **{ac['blooming']}**" if psa1 else "")
     )
 
     with st.expander("🛠️ SA-1 Data Check (REVIEW REPORT.xlsx)", expanded=False):
@@ -1067,11 +1059,11 @@ def render_school_profile_tab(df_udise, df_cadre):
         sa1_d3 = c_row2[2].number_input("D-3 (3 Fail)", min_value=0, value=int(ac["d3"]), key=f"sa1_d3_{sel_udise}_{ac['d3']}")
         sa1_d4 = c_row2[3].number_input("D-4 (4+ Fail)", min_value=0, value=int(ac["d4"]), key=f"sa1_d4_{sel_udise}_{ac['d4']}")
 
-        shining_ov = sa1_a + sa1_b
-        rising_ov = sa1_c
+        shining_ov = sa1_a
+        rising_ov = sa1_b + sa1_c
         blooming_ov = sa1_d1 + sa1_d2 + sa1_d3 + sa1_d4 + sa1_d5
         bloom_pct_ov = f"{(blooming_ov / sa1_tot) * 100:.2f}%" if sa1_tot > 0 else "0.00%"
-        st.caption(f"Auto Summary: **Shining: {shining_ov}** | **Rising: {rising_ov}** | **Blooming: {blooming_ov} ({bloom_pct_ov})**")
+        st.caption(f"Auto Summary: **Shining (A): {shining_ov}** | **Rising (B+C): {rising_ov}** | **Blooming (D-1..D-5): {blooming_ov} ({bloom_pct_ov})**")
 
         sa1_cat_override = {
             "total": int(sa1_tot), "a": int(sa1_a), "b": int(sa1_b), "c": int(sa1_c),
