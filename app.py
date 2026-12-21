@@ -3386,7 +3386,7 @@ with tab6:
         importlib.reload(slip_test_analysis)
         slip_test_analysis.render_slip_test_analysis_tab()
 
- with src_t3:
+    with src_t3:
         import importlib
         import school_profile
         importlib.reload(school_profile)
