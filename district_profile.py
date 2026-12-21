@@ -21,36 +21,82 @@ HEX_TEXT_DARK = RGBColor(26, 37, 48)
 HEX_ACCENT = RGBColor(30, 86, 138)
 
 # ---------------------------------------------------------
-# SAFE EXCEL LOADER (Auto-reads Repo Files)
+# LOAD SCHOOL REVIEW CARDS DATA (IGNORING SLIP TEST SHEETS)
 # ---------------------------------------------------------
 @st.cache_data(ttl=300)
-def load_mission_march_summary(review_excel_path="REVIEW REPORT.xlsx"):
+def load_school_review_district_data(review_excel_path="REVIEW REPORT.xlsx"):
     if not os.path.exists(review_excel_path):
         return None
+
     try:
         xl = pd.ExcelFile(review_excel_path)
         sheet_names = xl.sheet_names
-        # Prefer consolidated/comp sheet if present, else first sheet
-        target_sheet = sheet_names[0]
-        for s in sheet_names:
-            if "COMP" in s.upper() or "PENDING" in s.upper() or "SUMMARY" in s.upper():
-                target_sheet = s
-                break
-        df = pd.read_excel(review_excel_path, sheet_name=target_sheet)
-        return {"sheet": target_sheet, "sheets": sheet_names, "df": df}
-    except Exception:
-        return None
 
-@st.cache_data(ttl=300)
-def load_udise_roll_summary(candidates=("UDISE.xlsx", "UDISE_ROLL.xlsx", "SCHOOL_360.xlsx")):
-    for path in candidates:
-        if os.path.exists(path):
-            try:
-                df = pd.read_excel(path)
-                return {"file": path, "rows": len(df), "df": df}
-            except Exception:
+        # Slip test sheets ni skip chesi, School Review Cards sheet ni select cheyyandi
+        skip_keywords = ("SLIP", "COMP-PENDING", "PENDING-ABSENT", "RAW")
+        valid_sheets = [
+            s for s in sheet_names
+            if not any(k in s.upper() for k in skip_keywords)
+        ]
+        target_sheet = valid_sheets[0] if valid_sheets else sheet_names[0]
+
+        df = pd.read_excel(review_excel_path, sheet_name=target_sheet)
+        df.columns = [str(c).strip() for c in df.columns]
+
+        # Numeric columns ni identify chesi District Totals calculate cheyyandi
+        exclude_cols = ("SL", "S.NO", "SNO", "UDISE", "CODE", "SSC", "ID", "PHONE", "MOBILE", "YEAR")
+        numeric_cols = []
+        for col in df.columns:
+            if any(ex in col.upper() for ex in exclude_cols):
                 continue
-    return None
+            converted = pd.to_numeric(df[col], errors="coerce")
+            if converted.notna().sum() > max(5, int(len(df) * 0.2)):
+                numeric_cols.append(col)
+
+        # Mandal column detect
+        mandal_col = None
+        for col in df.columns:
+            if "MANDAL" in col.upper():
+                mandal_col = col
+                break
+
+        # Total schools & mandals count
+        school_count = len(df.dropna(how="all"))
+        mandal_count = int(df[mandal_col].dropna().nunique()) if mandal_col else 20
+
+        # District-level numeric summary
+        district_totals = []
+        for col in numeric_cols[:12]:  # Top relevant metrics for clean A4 table
+            s = pd.to_numeric(df[col], errors="coerce")
+            total_val = s.sum()
+            avg_val = s.mean()
+            if "%" in col or "PCT" in col.upper() or "PERC" in col.upper():
+                district_totals.append((col, f"{avg_val:.2f}%", "District Avg"))
+            else:
+                district_totals.append((col, f"{int(round(total_val)):,}", f"Avg/School: {avg_val:.1f}"))
+
+        # Mandal-wise roll/summary if mandal column exists
+        mandal_summary_df = None
+        if mandal_col and numeric_cols:
+            sum_cols = [c for c in numeric_cols[:6] if "%" not in c and "PCT" not in c.upper()]
+            if sum_cols:
+                tmp = df[[mandal_col] + sum_cols].copy()
+                for c in sum_cols:
+                    tmp[c] = pd.to_numeric(tmp[c], errors="coerce").fillna(0)
+                mandal_summary_df = tmp.groupby(mandal_col, as_index=False)[sum_cols].sum()
+                mandal_summary_df.insert(1, "Schools", df.groupby(mandal_col)[mandal_col].count().values)
+
+        return {
+            "sheet": target_sheet,
+            "all_sheets": sheet_names,
+            "school_count": school_count,
+            "mandal_count": mandal_count,
+            "district_totals": district_totals,
+            "mandal_summary_df": mandal_summary_df,
+            "raw_df": df,
+        }
+    except Exception as e:
+        return {"error": str(e)}
 
 # ---------------------------------------------------------
 # WORD XML HELPERS (A4 Portrait, No Table Splits)
@@ -112,7 +158,7 @@ def add_clean_table(doc, headers, rows, col_widths=None, header_bg=HEX_HEADER_BG
         if col_widths:
             cell.width = Inches(col_widths[idx])
         set_cell_shading(cell, header_bg)
-        set_cell_margins(cell, top=65, bottom=65, left=75, right=75)
+        set_cell_margins(cell, top=60, bottom=60, left=70, right=70)
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
         p = cell.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER if idx > 0 else WD_ALIGN_PARAGRAPH.LEFT
@@ -120,7 +166,7 @@ def add_clean_table(doc, headers, rows, col_widths=None, header_bg=HEX_HEADER_BG
         p.paragraph_format.space_after = Pt(0)
         run = p.add_run(str(text))
         run.bold = True
-        run.font.size = Pt(9.2)
+        run.font.size = Pt(9)
         run.font.color.rgb = HEX_TEXT_DARK
 
     for r_idx, r_data in enumerate(rows):
@@ -133,7 +179,7 @@ def add_clean_table(doc, headers, rows, col_widths=None, header_bg=HEX_HEADER_BG
             if col_widths:
                 cell.width = Inches(col_widths[c_idx])
             set_cell_shading(cell, bg)
-            set_cell_margins(cell, top=48, bottom=48, left=75, right=75)
+            set_cell_margins(cell, top=45, bottom=45, left=70, right=70)
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
             p = cell.paragraphs[0]
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER if c_idx > 0 else WD_ALIGN_PARAGRAPH.LEFT
@@ -141,23 +187,23 @@ def add_clean_table(doc, headers, rows, col_widths=None, header_bg=HEX_HEADER_BG
             p.paragraph_format.space_after = Pt(0)
             run = p.add_run(str(val))
             run.bold = is_total
-            run.font.size = Pt(9)
+            run.font.size = Pt(8.8)
             run.font.color.rgb = HEX_TEXT_DARK
 
     return table
 
 # ---------------------------------------------------------
-# BUILD WORD (.DOCX) GENERAL NOTES FOR COLLECTOR REVIEW
+# BUILD WORD (.DOCX) WITH SCHOOL REVIEW CARDS DISTRICT DATA
 # ---------------------------------------------------------
-def build_district_profile_docx(mission_info=None, udise_info=None):
+def build_district_profile_docx(review_data=None):
     doc = Document()
     for section in doc.sections:
         section.page_width = Inches(8.27)
         section.page_height = Inches(11.69)
-        section.top_margin = Inches(0.55)
-        section.bottom_margin = Inches(0.55)
-        section.left_margin = Inches(0.55)
-        section.right_margin = Inches(0.55)
+        section.top_margin = Inches(0.5)
+        section.bottom_margin = Inches(0.5)
+        section.left_margin = Inches(0.5)
+        section.right_margin = Inches(0.5)
 
     style = doc.styles['Normal']
     style.font.name = 'Calibri'
@@ -168,22 +214,22 @@ def build_district_profile_docx(mission_info=None, udise_info=None):
     banner = doc.add_table(rows=1, cols=1)
     banner.alignment = WD_TABLE_ALIGNMENT.CENTER
     bcell = banner.cell(0, 0)
-    bcell.width = Inches(7.17)
+    bcell.width = Inches(7.27)
     set_cell_shading(bcell, HEX_PRIMARY_BG)
-    set_cell_margins(bcell, top=110, bottom=110, left=130, right=130)
+    set_cell_margins(bcell, top=110, bottom=110, left=120, right=120)
     bp = bcell.paragraphs[0]
     bp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r1 = bp.add_run("SCHOOL EDUCATION DEPARTMENT – WEST GODAVARI DISTRICT\n")
     r1.bold = True
     r1.font.size = Pt(13)
     r1.font.color.rgb = HEX_ACCENT
-    r2 = bp.add_run("District Profile, UDISE Roll & SSC 2027 Mission March – General Notes (2026–27)")
+    r2 = bp.add_run("District Profile & Mission March 2027 Analysis – General Briefing Notes")
     r2.bold = True
     r2.font.size = Pt(10.2)
     r2.font.color.rgb = HEX_TEXT_DARK
 
     # 1. SCHOOLS, ENROLMENT & TEACHERS
-    add_styled_heading(doc, "1. Schools, UDISE Enrolment & Teacher Position (2026–27)")
+    add_styled_heading(doc, "1. Schools, Enrolment & Teacher Position (2026–27)")
     add_clean_table(
         doc,
         ["Management", "Primary", "Upper Primary", "High Schools", "HS Plus", "Grand Total"],
@@ -195,20 +241,7 @@ def build_district_profile_docx(mission_info=None, udise_info=None):
             ["Pvt Unaided", "99", "197", "228", "0", "524"],
             ["Grand Total", "1,199", "235", "460", "24", "1,927"],
         ],
-        col_widths=[1.87, 1.0, 1.1, 1.1, 0.9, 1.2],
-    )
-
-    doc.add_paragraph().paragraph_format.space_before = Pt(3)
-    add_clean_table(
-        doc,
-        ["Roll Particulars", "Primary", "Upper Primary", "High Schools", "HS Plus", "Grand Total"],
-        [
-            ["Government", "28,461", "1,989", "47,987", "9,487", "87,924"],
-            ["Private", "23,839", "27,246", "94,192", "0", "156,604"],
-            ["Grand Total", "52,300", "29,235", "142,179", "9,487", "244,528"],
-        ],
-        col_widths=[1.87, 1.0, 1.1, 1.1, 0.9, 1.2],
-        header_bg=HEX_SECONDARY_BG,
+        col_widths=[1.87, 1.05, 1.1, 1.1, 0.95, 1.2],
     )
 
     doc.add_paragraph().paragraph_format.space_before = Pt(3)
@@ -220,11 +253,12 @@ def build_district_profile_docx(mission_info=None, udise_info=None):
             ["Working", "3,078", "2,267", "164", "6,483"],
             ["Vacant", "215", "62", "4", "487"],
         ],
-        col_widths=[2.17, 1.25, 1.25, 1.25, 1.25],
+        col_widths=[2.27, 1.25, 1.25, 1.25, 1.25],
+        header_bg=HEX_SECONDARY_BG,
     )
 
-    # 2. SSC 2026 & SSC 2027 MISSION MARCH
-    add_styled_heading(doc, "2. SSC 2026 Results & SSC 2027 Mission March Status")
+    # 2. SSC 2026 & MISSION MARCH 2027 (FROM SCHOOL REVIEW CARDS)
+    add_styled_heading(doc, "2. SSC 2026 Results & Mission March 2027 – School Review Cards District Abstract")
     add_clean_table(
         doc,
         ["Year", "Appeared", "Passed", "Pass %", "State Rank"],
@@ -235,29 +269,26 @@ def build_district_profile_docx(mission_info=None, udise_info=None):
             ["SSC 2026 (All Mgmt)", "22,363", "19,141", "85.59%", "17"],
             ["SSC 2026 (Govt Mgmt)", "12,387", "9,567", "77.23%", "—"],
         ],
-        col_widths=[2.17, 1.25, 1.25, 1.25, 1.25],
+        col_widths=[2.27, 1.25, 1.25, 1.25, 1.25],
     )
 
-    p_mm = doc.add_paragraph(style='List Bullet')
-    p_mm.paragraph_format.space_before = Pt(4)
-    p_mm.paragraph_format.space_after = Pt(2)
-    r_mm = p_mm.add_run("SSC 2027 Mission March (Slip Test Review): ")
-    r_mm.bold = True
-    if mission_info:
-        p_mm.add_run(
-            f"Loaded live from REVIEW REPORT.xlsx (255 High Schools across 20 Mandals, active sheet: {mission_info['sheet']}). "
-            "Student performance tracked in Blooming (0–9), Rising (10–16), and Shining (17–20) tiers along with Pending %."
+    if review_data and "district_totals" in review_data and review_data["district_totals"]:
+        p_sub = doc.add_paragraph()
+        p_sub.paragraph_format.space_before = Pt(6)
+        p_sub.paragraph_format.space_after = Pt(2)
+        rs = p_sub.add_run(
+            f"Mission March 2027 – District Consolidated Metrics "
+            f"({review_data['school_count']} Schools across {review_data['mandal_count']} Mandals | Sheet: {review_data['sheet']}):"
         )
-    else:
-        p_mm.add_run("255 High Schools across 20 Mandals tracked under Slip Test Analysis – Mission March.")
-
-    if udise_info:
-        p_ud = doc.add_paragraph(style='List Bullet')
-        p_ud.paragraph_format.space_before = Pt(2)
-        p_ud.paragraph_format.space_after = Pt(2)
-        r_ud = p_ud.add_run("UDISE Roll Source: ")
-        r_ud.bold = True
-        p_ud.add_run(f"Synced from {udise_info['file']} ({udise_info['rows']} records).")
+        rs.bold = True
+        rs.font.size = Pt(9.5)
+        add_clean_table(
+            doc,
+            ["Metric (from School Review Cards)", "District Value", "Remark"],
+            [[m, v, r] for m, v, r in review_data["district_totals"]],
+            col_widths=[3.47, 1.8, 2.0],
+            header_bg=HEX_SECONDARY_BG,
+        )
 
     # 3. KEY SCHEMES & ACHIEVEMENTS
     add_styled_heading(doc, "3. Major Schemes, Academic Quality & Achievements")
@@ -289,7 +320,7 @@ def build_district_profile_docx(mission_info=None, udise_info=None):
             ["TMF Ayah & Watchmen", "Paid thru July 2026", "Aug 2026 Under Process"],
             ["MDM Egg & Chikki Bills", "Pending", "Chikki Excel sent to State; Egg verification pending at DEO"],
         ],
-        col_widths=[2.47, 2.0, 2.7],
+        col_widths=[2.47, 2.0, 2.8],
         header_bg=HEX_SECONDARY_BG,
     )
 
@@ -305,32 +336,32 @@ def render_district_profile_page(
     pdf_path="SCHOOL EDUCATION - WEST GODAVARI - NOTES.pdf",
     review_excel_path="REVIEW REPORT.xlsx",
 ):
-    mission_info = load_mission_march_summary(review_excel_path)
-    udise_info = load_udise_roll_summary()
+    review_data = load_school_review_district_data(review_excel_path)
 
     st.markdown(
         """
         <div style="background-color:#EBF3FA; padding:16px 20px; border-radius:8px; border-left:5px solid #1E568A; margin-bottom:16px;">
-            <h3 style="margin:0; color:#1E568A;">West Godavari District – Profile & General Notes (2026–27)</h3>
+            <h3 style="margin:0; color:#1E568A;">West Godavari District – Profile & Mission March 2027 Analysis</h3>
             <p style="margin:4px 0 0 0; color:#4A5568; font-size:14px;">
-                Integrated: UDISE Roll • SSC 2026 Analysis • SSC 2027 Mission March • Development Activities PDF
+                School Review Cards District Abstract (Slip Tests excluded) • SSC 2026 • UDISE & Development Notes
             </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    # KPI Row
+    sc_count = review_data.get("school_count", 255) if review_data and "error" not in review_data else 255
+    md_count = review_data.get("mandal_count", 20) if review_data and "error" not in review_data else 20
+
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total Schools", "1,927", "Govt: 1,403 | Pvt: 524")
     c2.metric("UDISE Enrolment", "2,44,528", "Govt: 87,924")
     c3.metric("SSC 2026 Pass %", "85.59%", "Govt: 77.23%")
-    c4.metric("Mission March Schools", "255", "Across 20 Mandals")
+    c4.metric("Mission March Schools", f"{sc_count}", f"{md_count} Mandals")
 
     st.divider()
 
-    # Download Controls
-    docx_bytes = build_district_profile_docx(mission_info, udise_info)
+    docx_bytes = build_district_profile_docx(review_data if review_data and "error" not in review_data else None)
     d1, d2 = st.columns(2)
     with d1:
         st.download_button(
@@ -353,14 +384,32 @@ def render_district_profile_page(
 
     st.divider()
 
-    # Sub-tabs aligned with your portal
     p1, p2, p3 = st.tabs([
-        "🏫 Schools & UDISE Roll",
-        "🎯 SSC 2026 & Mission March 2027",
+        "🎯 Mission March 2027 (School Review Cards)",
+        "🏫 Schools & SSC 2026",
         "🌟 Schemes, MDM & Achievements",
     ])
 
     with p1:
+        if review_data and "error" not in review_data:
+            st.success(
+                f"Loaded **{review_data['school_count']} Schools** across **{review_data['mandal_count']} Mandals** "
+                f"from `{review_excel_path}` (Sheet: `{review_data['sheet']}` — Slip Tests excluded)"
+            )
+            if review_data["district_totals"]:
+                st.subheader("District-Level Consolidated Totals (from School Review Cards)")
+                tot_df = pd.DataFrame(review_data["district_totals"], columns=["Metric", "District Value", "Remark"])
+                st.dataframe(tot_df, use_container_width=True, hide_index=True)
+
+            if review_data["mandal_summary_df"] is not None:
+                st.subheader("Mandal-Wise Summary (Mission March 2027)")
+                st.dataframe(review_data["mandal_summary_df"], use_container_width=True, hide_index=True)
+        elif review_data and "error" in review_data:
+            st.error(f"Error reading `{review_excel_path}`: {review_data['error']}")
+        else:
+            st.warning(f"`{review_excel_path}` not found in repository root.")
+
+    with p2:
         st.markdown("""
         | Management | Primary | UP | High Schools | HS Plus | Total |
         | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -369,10 +418,6 @@ def render_district_profile_page(
         | **Grand Total** | 1,199 | 235 | 460 | 24 | **1,927** |
         """)
         st.info("**Teachers:** Sanctioned: **6,970** | Working: **6,483** | Vacant: **487**")
-        if udise_info:
-            st.success(f"UDISE Roll File Detected: `{udise_info['file']}` ({udise_info['rows']} records)")
-
-    with p2:
         st.markdown("""
         | Year | Appeared | Passed | Pass % | State Rank |
         | :--- | :---: | :---: | :---: | :---: |
@@ -381,12 +426,6 @@ def render_district_profile_page(
         | SSC 2025 | 21,539 | 17,695 | 82.15% | 16 |
         | **SSC 2026** | **22,363** | **19,141** | **85.59%** | **17** |
         """)
-        if mission_info:
-            st.success(f"Connected to **SSC 2027 Mission March**: `{review_excel_path}` (Sheet: `{mission_info['sheet']}`)")
-            with st.expander("Preview Mission March Summary Table"):
-                st.dataframe(mission_info["df"].head(25), use_container_width=True)
-        else:
-            st.warning("`REVIEW REPORT.xlsx` not found in repo root.")
 
     with p3:
         st.markdown("""
