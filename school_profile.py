@@ -627,7 +627,7 @@ def render_school_profile_tab(df_udise, df_cadre):
             min_value=0,
             max_value=max(final_total_roll, 10000),
             value=int(default_leap),
-            key=f"sp_leap_{sel_udise}",
+            key=f"sp_leap_{sel_udise}_{default_leap}",
         )
         leap_pct = f"{round((leap_dl / final_total_roll) * 100)}%" if final_total_roll > 0 else "0%"
         l2.metric("LEAP Download %", leap_pct)
