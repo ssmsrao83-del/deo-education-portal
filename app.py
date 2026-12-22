@@ -11,6 +11,9 @@ st.set_page_config(
     page_title="WG DEO Education Portal", page_icon="🎓", layout="wide"
 )
 
+from ui_theme import apply_wg_deo_theme, render_kpi_row
+apply_wg_deo_theme()
+
 st.title("🎓 District Educational Office - Management Portal")
 st.caption("West Godavari District - School Education Department")
 st.markdown("---")
