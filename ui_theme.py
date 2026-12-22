@@ -1,7 +1,9 @@
 import streamlit as st
 
+
 def apply_wg_deo_theme():
-    st.markdown("""
+    st.markdown(
+        """
     <style>
         /* Main app background */
         .stApp {
@@ -124,8 +126,50 @@ def apply_wg_deo_theme():
             color: #0F172A;
             font-weight: 700;
         }
+
+        /* Fix Search Box, Text Input, Selectbox & Number Input (White BG + Dark Text) */
+        div[data-baseweb="input"],
+        div[data-baseweb="input"] > div,
+        div[data-baseweb="base-input"],
+        div[data-baseweb="select"] > div,
+        textarea,
+        input {
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+            -webkit-text-fill-color: #0F172A !important;
+            border-color: #CBD5E1 !important;
+            border-radius: 8px !important;
+        }
+        input::placeholder,
+        textarea::placeholder {
+            color: #64748B !important;
+            -webkit-text-fill-color: #64748B !important;
+        }
+
+        /* Fix label & caption darkness */
+        .stTextInput label,
+        .stSelectbox label,
+        .stMultiSelect label,
+        .stNumberInput label,
+        .stTextArea label {
+            color: #0F172A !important;
+            font-weight: 600 !important;
+        }
+
+        /* Dropdown popup menu items */
+        ul[data-baseweb="menu"],
+        ul[data-baseweb="menu"] li {
+            background-color: #FFFFFF !important;
+            color: #0F172A !important;
+        }
+        ul[data-baseweb="menu"] li:hover {
+            background-color: #EFF6FF !important;
+            color: #1E40AF !important;
+        }
     </style>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_kpi_row(items):
