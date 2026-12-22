@@ -16,7 +16,7 @@ def apply_wg_deo_theme():
             max-width: 96%;
         }
 
-        /* Dark Navy Left Sidebar */
+        /* Dark Navy Left Sidebar ONLY */
         [data-testid="stSidebar"] {
             background-color: #0F2544 !important;
             border-right: 1px solid #1E3A5F;
@@ -127,7 +127,7 @@ def apply_wg_deo_theme():
             font-weight: 700;
         }
 
-        /* Fix Search Box, Text Input, Selectbox & Number Input (White BG + Dark Text) */
+        /* Force Search Box, Text Input, Selectbox & Number Input to White BG + Dark Text */
         div[data-baseweb="input"],
         div[data-baseweb="input"] > div,
         div[data-baseweb="base-input"],
